@@ -2,11 +2,52 @@
 
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QLabel, QPushButton
+from PySide6.QtWidgets import QApplication, QLabel, QPushButton
 
+from dataflow import __version__
+from dataflow.app import main
+from dataflow.storage import recovery
 from dataflow.storage.metadata import ProjectStore
 from dataflow.ui.main_window import MainWindow
 from dataflow.ui.pages import PAGES
+from dataflow.ui.startup import StartupScreen
+
+
+def test_launch_keeps_loading_screen_visible_until_workspace_opens(
+    qapp, qtbot, monkeypatch, tmp_path
+):
+    from PySide6.QtCore import QStandardPaths
+
+    monkeypatch.setattr(QStandardPaths, "writableLocation", lambda _location: str(tmp_path))
+    screens = []
+
+    def recover_catalog(store):
+        splash = next(
+            widget for widget in qapp.topLevelWidgets() if isinstance(widget, StartupScreen)
+        )
+        assert splash.isVisible()
+        assert splash.status.text() == "Opening workspace…"
+        qtbot.mouseClick(splash, Qt.MouseButton.LeftButton)
+        assert splash.isVisible()
+        screens.append(splash)
+        return 0, []
+
+    def check_handoff(_app):
+        assert len(screens) == 1
+        assert screens[0].isVisible()
+        qtbot.waitUntil(lambda: not screens[0].isVisible())
+        window = next(
+            widget for widget in qapp.topLevelWidgets()
+            if isinstance(widget, MainWindow) and widget.isVisible()
+        )
+        qtbot.addWidget(window)
+        assert window.isVisible()
+        assert window.windowHandle().isExposed()
+        return 0
+
+    monkeypatch.setattr(recovery, "recover_catalog", recover_catalog)
+    monkeypatch.setattr(QApplication, "exec", check_handoff)
+    assert main([]) == 0
 
 
 def test_window_starts(qtbot, tmp_path):
@@ -16,7 +57,7 @@ def test_window_starts(qtbot, tmp_path):
     qtbot.waitUntil(window.isVisible)
     assert window.windowTitle() == "DataFlow"
     assert window.findChild(QLabel, "appTitle").text() == "DataFlow"
-    assert "Phase 27" in window.statusBar().currentMessage()
+    assert window.statusBar().currentMessage() == f"DataFlow {__version__}"
     assert window.current_page == "overview"
 
 
@@ -47,7 +88,6 @@ def test_sidebar_navigation(qtbot, window, page):
         ("openProjectsButton", "projects"),
         ("open_import", "import"),
         ("open_pipelines", "pipelines"),
-        ("open_dashboard", "dashboard"),
     ],
 )
 def test_overview_actions(qtbot, window, button_name, target):

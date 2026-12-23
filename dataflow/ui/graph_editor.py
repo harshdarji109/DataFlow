@@ -3,7 +3,7 @@
 from dataclasses import replace
 
 from PySide6.QtCore import QPointF, Qt, QTimer
-from PySide6.QtGui import QBrush, QColor, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QBrush, QColor, QFontMetrics, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -30,25 +30,30 @@ class Node(QGraphicsRectItem):
         super().__init__(0, 0, 176, 76)
         self.step_id = step.step_id
         self.update_edges = update
-        self.setBrush(QBrush(QColor("#ffffff" if step.enabled else "#e7e9ed")))
-        self.setPen(QPen(QColor("#00786f"), 2))
+        self.enabled = step.enabled
         self.setFlags(
             QGraphicsItem.GraphicsItemFlag.ItemIsMovable
             | QGraphicsItem.GraphicsItemFlag.ItemIsSelectable
             | QGraphicsItem.GraphicsItemFlag.ItemSendsGeometryChanges
         )
         self.setZValue(2)
-        for text, y in ((step.operation.title(), 12), (step.step_id[:21], 36)):
+        for text, y, color in (
+            (step.operation.title(), 12, "#203437"),
+            (step.step_id, 36, "#4d6465"),
+        ):
             child = QGraphicsSimpleTextItem(text, self)
-            child.setBrush(QBrush(QColor("#17394a")))
+            child.setBrush(QBrush(QColor(color)))
+            child.setText(QFontMetrics(child.font()).elidedText(text, Qt.TextElideMode.ElideRight, 150))
             child.setPos(12, y)
         self.setToolTip(
             f"{step.step_id}\n{step.operation}\nDrag node to move; drag right port to another node to connect."
         )
 
     def paint(self, painter, option, widget=None):
-        super().paint(painter, option, widget)
-        painter.setBrush(QColor("#00786f"))
+        painter.setBrush(QColor("#ffffff" if self.enabled else "#e4ebe8"))
+        painter.setPen(QPen(QColor("#006c5e" if self.isSelected() else "#a7c2bb"), 2))
+        painter.drawRoundedRect(self.rect(), 8, 8)
+        painter.setBrush(QColor("#087563"))
         painter.setPen(Qt.PenStyle.NoPen)
         painter.drawEllipse(QPointF(0, 38), 6, 6)
         painter.drawEllipse(QPointF(176, 38), 6, 6)
@@ -63,12 +68,27 @@ class Canvas(QGraphicsView):
     def __init__(self, editor):
         super().__init__()
         self.editor = editor
+        self.setObjectName("pipelineCanvas")
         self.origin = None
         self.drag_edge = None
         self.setScene(QGraphicsScene(self))
         self.setRenderHint(QPainter.RenderHint.Antialiasing)
         self.setMinimumHeight(360)
-        self.setBackgroundBrush(QBrush(QColor("#f3f6f8")))
+        self.setBackgroundBrush(QBrush(QColor("#eaf1ee")))
+
+    def drawBackground(self, painter, rect):
+        super().drawBackground(painter, rect)
+        if painter.worldTransform().m11() < 0.35:
+            return
+        painter.setPen(QPen(QColor("#c7dad4"), 2))
+        spacing = 24
+        x0 = int(rect.left() // spacing) * spacing
+        y0 = int(rect.top() // spacing) * spacing
+        painter.drawPoints([
+            QPointF(x, y)
+            for x in range(x0, int(rect.right()) + 1, spacing)
+            for y in range(y0, int(rect.bottom()) + 1, spacing)
+        ])
 
     def fit_graph(self):
         bounds = self.scene().itemsBoundingRect().adjusted(-35, -35, 35, 35)
@@ -150,15 +170,17 @@ class GraphEditor(QDialog):
         self.edges = []
         self.rendering = False
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 20, 20, 20)
+        layout.setSpacing(12)
+        layout.addWidget(label("Pipeline dependencies", "pageHeading"))
         layout.addWidget(
             label(
-                "Drag nodes to arrange them. Drag a right port onto another node to add a dependency. Independent nodes run in list order on the same dataset.",
+                "Drag from a node’s right port to connect it. Unconnected steps run in list order.",
                 "cardText",
                 True,
             )
         )
         self.canvas = Canvas(self)
-        layout.addWidget(self.canvas, 1)
         row = QHBoxLayout()
         self.start, self.end = QComboBox(), QComboBox()
         row.addWidget(label("From", "cardText"))
@@ -185,6 +207,7 @@ class GraphEditor(QDialog):
             row.addWidget(_button(title, name, callback))
         row.addStretch()
         layout.addLayout(row)
+        layout.addWidget(self.canvas, 1)
         self.notice = label("", "cardText", True)
         layout.addWidget(self.notice)
         buttons = QDialogButtonBox(

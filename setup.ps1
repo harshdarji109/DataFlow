@@ -102,8 +102,15 @@ if ($LASTEXITCODE -ne 0) { throw "Dependency compatibility check failed." }
 if ($LASTEXITCODE -ne 0) { throw "Environment diagnostics failed." }
 & $venvPython main.py --smoke-test
 if ($LASTEXITCODE -ne 0) { throw "Desktop launch check failed." }
-& $venvPython -m pytest -q
-if ($LASTEXITCODE -ne 0) { throw "Automated tests failed." }
+$previousQtPlatform = $env:QT_QPA_PLATFORM
+try {
+    $env:QT_QPA_PLATFORM = "offscreen"
+    & $venvPython -m pytest -q
+    if ($LASTEXITCODE -ne 0) { throw "Automated tests failed." }
+}
+finally {
+    $env:QT_QPA_PLATFORM = $previousQtPlatform
+}
 & $venvPython -m ruff check .
 if ($LASTEXITCODE -ne 0) { throw "Ruff checks failed." }
 & $venvPython -m pip freeze | Set-Content -Encoding ascii -LiteralPath requirements-lock.txt

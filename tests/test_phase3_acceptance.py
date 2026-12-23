@@ -90,12 +90,12 @@ def _run_workflow(stage, root):
         assert window.project_label.text() == "No project open"
         _click(page.open_button)
         _click(window._buttons["overview"])
-        assert window._pages["overview"].active_title.text() == "Sales Updated"
+        assert window._pages["overview"].title.text() == "Sales Updated"
         assert window.project_label.text() == "Sales Updated"
         print("CREATE, SWITCH, EDIT, CLOSE, REOPEN, OVERVIEW: PASS", flush=True)
     else:
         assert window.project_label.text() == "Sales Updated"
-        assert window._pages["overview"].active_title.text() == "Sales Updated"
+        assert window._pages["overview"].title.text() == "Sales Updated"
         _click(window._buttons["projects"])
         assert page.table.rowCount() == 2
         _select(page, "Sales Updated")

@@ -4,13 +4,13 @@ from decimal import localcontext
 
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPen
-from PySide6.QtWidgets import QComboBox, QFormLayout, QHBoxLayout, QToolTip, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QComboBox, QHBoxLayout, QToolTip, QVBoxLayout, QWidget
 
 from dataflow.engine.analysis import summarize
 from dataflow.storage.analytics import AnalyticsStore
 from dataflow.storage.metadata import ProjectError
 from dataflow.ui.data_widgets import DataPage, data_table, fill_table
-from dataflow.ui.pages import PAGES, card, label
+from dataflow.ui.pages import PAGES, card, fields, label
 from dataflow.ui.projects import _button
 
 
@@ -34,7 +34,7 @@ class BarChart(QWidget):
         self.regions = []
         data = [(str(k) if k is not None else "(null)", v) for k, v in self.values if v is not None]
         if not data:
-            painter.setPen(QColor("#657a89"))
+            painter.setPen(QColor("#4d6465"))
             painter.drawText(
                 self.rect(), Qt.AlignmentFlag.AlignCenter, "No numeric groups to display"
             )
@@ -46,6 +46,9 @@ class BarChart(QWidget):
         right = self.width() - 90
         zero = left + (right - left) / 2 if any(v < 0 for _, v in data) else left
         extent = min(zero - left, right - zero) if zero > left else right - left
+        painter.setPen(QPen(QColor("#cfdfda")))
+        painter.drawLine(QRectF(zero, top, 1, height * len(data)).topLeft(),
+                         QRectF(zero, top, 1, height * len(data)).bottomLeft())
         for i, (name, value) in enumerate(data):
             y = top + i * height
             painter.setPen(QColor("#17394a"))
@@ -57,7 +60,7 @@ class BarChart(QWidget):
             width = float(value / max_abs) * extent
             rect = QRectF(min(zero, zero + width), y + 5, max(1, abs(width)), max(8, height - 10))
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor("#00786f") if value >= 0 else QColor("#b96d55"))
+            painter.setBrush(QColor("#087563") if value >= 0 else QColor("#a66543"))
             painter.drawRoundedRect(rect, 4, 4)
             painter.setPen(QPen(QColor("#17394a")))
             painter.drawText(
@@ -85,10 +88,13 @@ class DashboardPage(DataPage):
         panel = card()
         l = QVBoxLayout(panel)
         l.setContentsMargins(18, 18, 18, 18)
-        l.addWidget(label("Analyze a completed run", "sectionHeading"))
-        form = QFormLayout()
         self.selection = QComboBox()
         self.selection.setObjectName("dashboardRun")
+        l.addLayout(fields(("Completed run", self.selection)))
+        controls = card()
+        settings = QVBoxLayout(controls)
+        settings.setContentsMargins(16, 16, 16, 16)
+        settings.addWidget(label("Analysis settings", "sectionHeading"))
         self.group = QComboBox()
         self.group.setObjectName("groupColumn")
         self.measure = QComboBox()
@@ -101,17 +107,16 @@ class DashboardPage(DataPage):
         self.filter_column.setObjectName("filterColumn")
         self.filter_value.setObjectName("filterValue")
         for name, w in [
-            ("Run", self.selection),
             ("Group by", self.group),
             ("Measure", self.measure),
             ("Operation", self.operation),
             ("Filter column", self.filter_column),
             ("Filter value", self.filter_value),
         ]:
-            form.addRow(name, w)
-        l.addLayout(form)
+            settings.addLayout(fields((name, w)))
         self.apply = _button("Update dashboard", "updateDashboard", self._calculate, primary=True)
-        l.addWidget(self.apply)
+        settings.addWidget(self.apply)
+        settings.addStretch()
         l.addWidget(self.notice)
         self.content.addWidget(panel)
         metrics = card()
@@ -132,7 +137,11 @@ class DashboardPage(DataPage):
         gl.addWidget(label("Top groups (up to 10)", "sectionHeading"))
         self.chart = BarChart()
         gl.addWidget(self.chart)
-        self.content.addWidget(graph)
+        summary = QHBoxLayout()
+        summary.setSpacing(16)
+        summary.addWidget(graph, 2)
+        summary.addWidget(controls, 1)
+        self.content.addLayout(summary)
         details = card()
         dl = QVBoxLayout(details)
         dl.setContentsMargins(18, 18, 18, 18)

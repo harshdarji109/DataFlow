@@ -7,6 +7,7 @@ import duckdb
 import pytest
 from openpyxl import load_workbook
 from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QPushButton
 
 from dataflow.engine.analysis import summarize
 from dataflow.engine.dataset import load_dataset
@@ -20,6 +21,7 @@ from dataflow.storage.metadata import ProjectError, ProjectStore
 from dataflow.storage.pipelines import PipelineStore
 from dataflow.storage.sources import SourceStore
 from dataflow.ui.main_window import MainWindow
+from dataflow.ui.run_review import RunReviewDialog
 from dataflow.ui.step_dialog import StepDialog
 
 SAMPLES = Path(__file__).parents[1] / "samples"
@@ -64,6 +66,40 @@ def test_pipeline_versions_and_run_snapshots(workspace):
         assert db.execute(
             "SELECT count(*) FROM row_outcomes WHERE run_id=?", [run.run_id]
         ).fetchone() == (6,)
+
+
+def test_overview_opens_latest_completed_run_for_excluded_row_review(qtbot, workspace, tmp_path):
+    catalog, project, source = workspace
+    catalog.activate(project.project_id)
+    version = PipelineStore(project).save("Sales cleanup", source.source_id, sales_steps())
+    run = execute(project, version.version_id)
+    analytics = AnalyticsStore(project)
+    analytics.fail(analytics.start(version, source), "failed", "Source changed.")
+    window = MainWindow(catalog, tmp_path / "projects")
+    qtbot.addWidget(window)
+    window.show()
+    overview = window._pages["overview"]
+    assert overview.run.run_id == run.run_id
+    assert [metric.text() for metric in overview.metrics] == ["6", "4", "2"]
+
+    qtbot.mouseClick(overview.review, Qt.MouseButton.LeftButton)
+    dialog = overview.findChild(RunReviewDialog)
+    qtbot.waitUntil(dialog.isVisible)
+    assert dialog.table.rowCount() == 2
+    assert [dialog.table.item(i, 0).text() for i in range(2)] == ["2", "5"]
+    assert all(dialog.table.item(i, 2).text() for i in range(2))
+    assert dialog.table.item(1, 5).text() == "-1"
+
+    qtbot.mouseClick(dialog.findChild(QPushButton, "review_accepted"), Qt.MouseButton.LeftButton)
+    assert dialog.table.rowCount() == 4
+    qtbot.mouseClick(dialog.findChild(QPushButton, "review_all"), Qt.MouseButton.LeftButton)
+    assert dialog.table.rowCount() == 6
+    dialog.close()
+    assert window.current_page == "overview"
+
+    columns, records = analytics.review_rows(run, status="excluded", limit=1, offset=1)
+    assert columns == source.columns
+    assert [record[0] for record in records] == [5]
 
 
 def test_failed_cancelled_runs_do_not_replace_success(workspace):

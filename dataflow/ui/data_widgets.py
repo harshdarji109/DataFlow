@@ -77,10 +77,15 @@ def data_table(name, height=250):
     table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
     table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
     table.setAlternatingRowColors(True)
+    table.setShowGrid(False)
     table.setMinimumHeight(height)
     table.setMaximumHeight(height + 60)
     table.verticalHeader().setVisible(True)
+    table.verticalHeader().setDefaultSectionSize(30)
     table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+    table.horizontalHeader().setDefaultAlignment(
+        Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+    )
     table.horizontalHeader().setDefaultSectionSize(135)
     table.horizontalHeader().setStretchLastSection(True)
     return table
@@ -97,6 +102,8 @@ def fill_table(table, headers, rows):
         for row_index, row in enumerate(rows):
             for column_index, value in enumerate(row):
                 item = QTableWidgetItem(str(value))
+                if isinstance(value, (int, float)) and not isinstance(value, bool):
+                    item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
                 item.setToolTip(str(value))
                 item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
                 table.setItem(row_index, column_index, item)

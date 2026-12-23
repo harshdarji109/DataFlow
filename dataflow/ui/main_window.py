@@ -23,7 +23,8 @@ from dataflow.ui.dashboard import DashboardPage
 from dataflow.ui.icons import icon
 from dataflow.ui.import_page import ImportPage
 from dataflow.ui.join_page import JoinPage
-from dataflow.ui.pages import PAGES, OverviewPage, PlaceholderPage
+from dataflow.ui.overview import OverviewPage
+from dataflow.ui.pages import PAGES, PlaceholderPage
 from dataflow.ui.pipeline_page import PipelinePage
 from dataflow.ui.profile_page import ProfilePage
 from dataflow.ui.projects import ProjectsPage
@@ -33,9 +34,9 @@ from dataflow.ui.schedule_page import SchedulePage
 from dataflow.ui.theme import STYLESHEET
 
 NAV_GROUPS = (
-    ("WORKSPACE", ("overview", "projects")),
-    ("PREPARE", ("import", "profile", "joins", "pipelines")),
-    ("ANALYZE", ("history", "schedules", "dashboard", "reports")),
+    ("Workspace", ("overview", "projects")),
+    ("Prepare", ("import", "profile", "joins", "pipelines")),
+    ("Analyze", ("history", "schedules", "dashboard", "reports")),
 )
 DATA_PAGES = (
     "import",
@@ -108,25 +109,25 @@ class MainWindow(QMainWindow):
     def _make_sidebar(self):
         sidebar = QFrame()
         sidebar.setObjectName("sidebar")
-        sidebar.setFixedWidth(232)
+        sidebar.setFixedWidth(208)
         layout = QVBoxLayout(sidebar)
-        layout.setContentsMargins(16, 16, 16, 12)
-        layout.setSpacing(3)
+        layout.setContentsMargins(12, 20, 12, 16)
+        layout.setSpacing(4)
 
         brand = QWidget()
         brand_layout = QHBoxLayout(brand)
         brand_layout.setContentsMargins(8, 0, 0, 0)
-        brand_layout.setSpacing(9)
+        brand_layout.setSpacing(8)
         logo = QLabel()
-        logo.setPixmap(icon("logo", "#007c73", 34).pixmap(34, 34))
-        logo.setFixedSize(34, 34)
+        logo.setPixmap(icon("logo", "#08796b", 32).pixmap(32, 32))
+        logo.setFixedSize(32, 32)
         brand_layout.addWidget(logo)
         name = QLabel("DataFlow")
         name.setObjectName("appTitle")
         brand_layout.addWidget(name)
         brand_layout.addStretch()
         layout.addWidget(brand)
-        layout.addSpacing(14)
+        layout.addSpacing(16)
 
         for group, keys in NAV_GROUPS:
             heading = QLabel(group)
@@ -139,9 +140,9 @@ class MainWindow(QMainWindow):
                 button.setToolTip(PAGES[key].description)
                 button.setProperty("role", "nav")
                 button.setCheckable(True)
-                button.setIcon(icon(key, "#526575"))
-                button.setIconSize(QSize(20, 20))
-                button.setMinimumHeight(35)
+                button.setIcon(icon(key, "#b0c6c4"))
+                button.setIconSize(QSize(18, 18))
+                button.setMinimumHeight(32)
                 button.setCursor(Qt.CursorShape.PointingHandCursor)
                 button.clicked.connect(lambda _checked=False, page=key: self.navigate(page))
                 self._buttons[key] = button
@@ -153,10 +154,6 @@ class MainWindow(QMainWindow):
         local = QLabel("Local workspace")
         local.setObjectName("sidebarFooterTitle")
         layout.addWidget(local)
-        detail = QLabel("Your data stays on this device.")
-        detail.setObjectName("sidebarFooter")
-        detail.setWordWrap(True)
-        layout.addWidget(detail)
         return sidebar
 
     def _make_workspace(self):
@@ -168,10 +165,10 @@ class MainWindow(QMainWindow):
 
         toolbar = QFrame()
         toolbar.setObjectName("toolbar")
-        toolbar.setFixedHeight(65)
+        toolbar.setFixedHeight(52)
         bar = QHBoxLayout(toolbar)
-        bar.setContentsMargins(30, 0, 30, 0)
-        bar.setSpacing(10)
+        bar.setContentsMargins(24, 0, 24, 0)
+        bar.setSpacing(8)
         section = QLabel("Workspace")
         section.setObjectName("breadcrumbParent")
         bar.addWidget(section)
@@ -193,7 +190,7 @@ class MainWindow(QMainWindow):
         self.stack.setObjectName("pageStack")
         for key, page in PAGES.items():
             if key == "overview":
-                content = OverviewPage(self.navigate)
+                content = OverviewPage(self.navigate, self.open_source_profile, self.open_pipeline)
             elif key == "projects":
                 content = ProjectsPage(
                     self.store, self.default_workspace, self.navigate, self.set_active_project
@@ -215,6 +212,7 @@ class MainWindow(QMainWindow):
                         self._pages.get("schedules") is not None and self._pages["schedules"].busy
                     ),
                 )
+                content.runs_changed.connect(self._refresh_overview)
             elif key == "schedules":
                 content = SchedulePage(
                     self.store,
@@ -272,11 +270,12 @@ class MainWindow(QMainWindow):
             self._pages["projects"].refresh()
         elif key == "overview":
             self.set_active_project(self.store.active_project())
+            self._refresh_overview()
         elif key in DATA_PAGES:
             self.set_active_project(self.store.active_project())
             page = self._pages[key]
             if not page.busy:
-                if key in ("dashboard", "reports"):
+                if key in ("dashboard", "reports", "history"):
                     page.refresh_sources(run_id)
                 else:
                     page.refresh_sources()
@@ -285,8 +284,8 @@ class MainWindow(QMainWindow):
         self._buttons[key].setChecked(True)
         self._buttons[key].setFocus(Qt.FocusReason.OtherFocusReason)
         for name, button in self._buttons.items():
-            button.setIcon(icon(name, "#006e65" if name == key else "#526575"))
-        self.statusBar().showMessage(f"DataFlow {__version__} | {PAGES[key].title} | Phase 27")
+            button.setIcon(icon(name, "#a0e3d1" if name == key else "#b0c6c4"))
+        self.statusBar().showMessage(f"DataFlow {__version__}")
 
     def _refresh_activity(self):
         active = [PAGES[k].title for k in DATA_PAGES if self._pages[k].busy]
@@ -310,6 +309,14 @@ class MainWindow(QMainWindow):
             if index >= 0:
                 page.selection.setCurrentIndex(index)
 
+    def open_pipeline(self, version_id):
+        self.navigate("pipelines")
+        page = self._pages["pipelines"]
+        if not page.busy:
+            index = page.saved.findData(version_id)
+            if index >= 0:
+                page.saved.setCurrentIndex(index)
+
     def start_pipeline(self, version_id):
         if self._pages["schedules"].busy:
             self.statusBar().showMessage(
@@ -322,10 +329,16 @@ class MainWindow(QMainWindow):
     def open_run_page(self, key, run_id):
         self.navigate(key, run_id)
 
+    def _refresh_overview(self):
+        if self.current_page == "overview":
+            self._pages["overview"].refresh()
+
     def _schedule_changed(self, finished):
         history = self._pages["history"]
         if finished and not history.busy:
             history.refresh_sources()
+        if finished:
+            self._refresh_overview()
         history.update_controls()
         self.statusBar().showMessage(
             "Scheduled execution finished." if finished else "Scheduled execution in progress.",

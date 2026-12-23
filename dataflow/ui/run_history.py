@@ -3,13 +3,13 @@
 from threading import Event
 
 from PySide6.QtCore import QThread, Signal
-from PySide6.QtWidgets import QComboBox, QHBoxLayout, QProgressBar, QVBoxLayout
+from PySide6.QtWidgets import QComboBox, QHBoxLayout, QProgressBar, QTabWidget, QVBoxLayout
 
 from dataflow.engine.runner import execute
 from dataflow.storage.analytics import AnalyticsStore
 from dataflow.storage.pipelines import PipelineStore
 from dataflow.ui.data_widgets import DataPage, data_table, fill_table
-from dataflow.ui.pages import PAGES, card, label
+from dataflow.ui.pages import PAGES, card, fields, label
 from dataflow.ui.projects import _button
 
 
@@ -41,19 +41,23 @@ class RunTask(QThread):
 
 
 class RunHistoryPage(DataPage):
+    runs_changed = Signal()
+
     def __init__(self, navigate, view_dashboard, view_reports, external_busy=lambda: False):
         super().__init__(PAGES["history"])
         self.runs = []
         self.logs = []
         self.run_id = None
         self.external_busy = external_busy
-        top = card()
-        l = QVBoxLayout(top)
+        top = QHBoxLayout()
+        top.setSpacing(16)
+        execution = card()
+        l = QVBoxLayout(execution)
         l.setContentsMargins(18, 18, 18, 18)
-        l.addWidget(label("Execution and run history", "sectionHeading"))
+        l.addWidget(label("Run a pipeline", "sectionHeading"))
         self.versions = QComboBox()
         self.versions.setObjectName("runVersion")
-        l.addWidget(self.versions)
+        l.addLayout(fields(("Saved version", self.versions)))
         row = QHBoxLayout()
         self.start = _button("Run pipeline", "startRun", self._start, primary=True)
         self.cancel = _button("Cancel run", "cancelRun", self._cancel)
@@ -67,9 +71,15 @@ class RunHistoryPage(DataPage):
         l.addWidget(label("Current execution progress", "cardText"))
         l.addWidget(self.progress)
         l.addWidget(self.notice)
+        l.addStretch()
+        top.addWidget(execution, 1)
+        history = card()
+        l = QVBoxLayout(history)
+        l.setContentsMargins(18, 18, 18, 18)
+        l.addWidget(label("Inspect a run", "sectionHeading"))
         self.selection = QComboBox()
         self.selection.setObjectName("runSelection")
-        l.addWidget(self.selection)
+        l.addLayout(fields(("Run", self.selection)))
         self.summary = label("Select a run", "cardText", True)
         l.addWidget(self.summary)
         row = QHBoxLayout()
@@ -83,16 +93,20 @@ class RunHistoryPage(DataPage):
         row.addWidget(self.reports)
         row.addStretch()
         l.addLayout(row)
-        self.content.addWidget(top)
-        for title, attr, table_name in [
-            ("Step log", "log_table", "stepLog"),
-            ("Accepted data preview (up to 100 rows)", "clean_table", "cleanPreview"),
-            ("Review records (up to 100 events)", "review_table", "reviewPreview"),
+        l.addStretch()
+        top.addWidget(history, 1)
+        self.content.addLayout(top)
+        tabs = QTabWidget()
+        tabs.setAccessibleName("Run details")
+        for title, detail, attr, table_name in [
+            ("Step log", "Execution steps in order", "log_table", "stepLog"),
+            ("Accepted data", "First 100 accepted rows", "clean_table", "cleanPreview"),
+            ("Review records", "First 100 matching review events", "review_table", "reviewPreview"),
         ]:
             section = card()
             sl = QVBoxLayout(section)
             sl.setContentsMargins(18, 18, 18, 18)
-            sl.addWidget(label(title, "sectionHeading"))
+            sl.addWidget(label(detail, "cardText"))
             if attr == "review_table":
                 self.review_filter = QComboBox()
                 self.review_filter.addItem("All reasons", None)
@@ -101,7 +115,8 @@ class RunHistoryPage(DataPage):
             table = data_table(table_name, 190)
             setattr(self, attr, table)
             sl.addWidget(table)
-            self.content.addWidget(section)
+            tabs.addTab(section, title)
+        self.content.addWidget(tabs)
         self.content.addStretch()
         self.selection.currentIndexChanged.connect(self._show)
         self.versions.currentIndexChanged.connect(self.update_controls)
@@ -204,6 +219,7 @@ class RunHistoryPage(DataPage):
         task.deleteLater()
         self.refresh_sources(self.run_id)
         self.update_controls()
+        self.runs_changed.emit()
 
     def _cancel(self):
         if self.task:

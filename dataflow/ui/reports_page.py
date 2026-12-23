@@ -2,13 +2,13 @@
 
 from pathlib import Path
 
-from PySide6.QtWidgets import QComboBox, QFileDialog, QFormLayout, QVBoxLayout
+from PySide6.QtWidgets import QComboBox, QFileDialog, QHBoxLayout, QVBoxLayout
 
 from dataflow.reports.exporters import export_run
 from dataflow.reports.quality_report import export_quality
 from dataflow.storage.analytics import AnalyticsStore
 from dataflow.ui.data_widgets import DataPage
-from dataflow.ui.pages import PAGES, card, label
+from dataflow.ui.pages import PAGES, card, fields, label
 from dataflow.ui.projects import _button
 
 
@@ -20,7 +20,6 @@ class ReportsPage(DataPage):
         l = QVBoxLayout(panel)
         l.setContentsMargins(18, 18, 18, 18)
         l.addWidget(label("Export completed results", "sectionHeading"))
-        form = QFormLayout()
         self.selection = QComboBox()
         self.selection.setObjectName("exportRun")
         self.kind = QComboBox()
@@ -28,25 +27,34 @@ class ReportsPage(DataPage):
         self.kind.setObjectName("exportKind")
         self.format = QComboBox()
         self.format.setObjectName("exportFormat")
-        form.addRow("Run", self.selection)
-        form.addRow("Export", self.kind)
-        form.addRow("Format", self.format)
-        l.addLayout(form)
+        l.addLayout(fields(("Completed run", self.selection)))
+        l.addLayout(fields(("Contents", self.kind), ("File format", self.format)))
         self.summary = label("", "cardText", True)
         l.addWidget(self.summary)
         self.export = _button(
             "Choose location & export", "exportResults", self._export, primary=True
         )
-        l.addWidget(self.export)
+        actions = QHBoxLayout()
+        actions.addWidget(self.export)
+        actions.addStretch()
+        l.addLayout(actions)
         l.addWidget(self.notice)
-        l.addWidget(
+        layout = QHBoxLayout()
+        layout.addWidget(panel, 2)
+        guide = card()
+        guide_layout = QVBoxLayout(guide)
+        guide_layout.setContentsMargins(16, 16, 16, 16)
+        guide_layout.addWidget(label("Choosing an export", "sectionHeading"))
+        guide_layout.addWidget(
             label(
                 "CSV preserves raw text; use XLSX for spreadsheet-safe text cells. Quality reports include counts and step history, not raw review values.",
                 "cardText",
                 True,
             )
         )
-        self.content.addWidget(panel)
+        guide_layout.addStretch()
+        layout.addWidget(guide, 1)
+        self.content.addLayout(layout)
         self.content.addStretch()
         self.kind.currentIndexChanged.connect(self._formats)
         self.selection.currentIndexChanged.connect(self._select)

@@ -70,9 +70,6 @@ def main(argv=None):
         print("Run setup.ps1 or install requirements.txt in the project .venv.", file=sys.stderr)
         return 1
 
-    from dataflow.storage.metadata import ProjectError, ProjectStore
-    from dataflow.ui.main_window import MainWindow
-
     app = QApplication.instance() or QApplication([sys.argv[0]])
     app.setApplicationName("DataFlow")
     if args.release_test:
@@ -80,6 +77,9 @@ def main(argv=None):
 
         return release_check(app, args.verification_report)
     if args.smoke_test:
+        from dataflow.storage.metadata import ProjectStore
+        from dataflow.ui.main_window import MainWindow
+
         # Startup checks must never create or modify the user's project catalog.
         with TemporaryDirectory(prefix="dataflow-smoke-") as folder:
             store = ProjectStore(Path(folder) / "catalog.sqlite")
@@ -92,11 +92,20 @@ def main(argv=None):
         print("DataFlow launch check passed." if success else "DataFlow launch check failed.")
         return 0 if success else 1
 
+    from PySide6.QtCore import QStandardPaths
+
+    from dataflow.ui.startup import StartupScreen
+
+    splash = StartupScreen()
+    splash.show()
+    app.processEvents()
+    from dataflow.storage.metadata import ProjectError, ProjectStore
+    from dataflow.storage.recovery import recover_catalog
+    from dataflow.ui.main_window import MainWindow
+
     try:
-        from PySide6.QtCore import QStandardPaths
-
-        from dataflow.storage.recovery import recover_catalog
-
+        splash.status.setText("Opening workspace…")
+        app.processEvents()
         catalog_dir = QStandardPaths.writableLocation(
             QStandardPaths.StandardLocation.AppLocalDataLocation
         )
@@ -116,7 +125,9 @@ def main(argv=None):
         if errors:
             print("Recovery warnings: " + "; ".join(errors), file=sys.stderr)
     except (ProjectError, OSError, sqlite3.Error) as exc:
+        splash.close()
         QMessageBox.critical(None, "DataFlow could not open its project catalog", str(exc))
         return 1
+    splash.close_after_first_paint(window)
     window.show()
     return app.exec()

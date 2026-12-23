@@ -4,8 +4,8 @@ from dataclasses import dataclass
 
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import (
+    QComboBox,
     QFrame,
-    QGridLayout,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -85,7 +85,7 @@ def action(text, name, page, navigate, primary=False):
     button.setObjectName(name)
     button.setProperty("role", "primary" if primary else "secondary")
     button.setCursor(Qt.CursorShape.PointingHandCursor)
-    button.setMinimumHeight(39)
+    button.setMinimumHeight(36)
     button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
     button.clicked.connect(lambda: navigate(page))
     return button
@@ -95,6 +95,27 @@ def card():
     frame = QFrame()
     frame.setObjectName("card")
     return frame
+
+
+def fields(*entries):
+    """Lay out related controls with labels above them and equal widths."""
+    row = QHBoxLayout()
+    row.setSpacing(12)
+    for text, widget in entries:
+        column = QVBoxLayout()
+        column.setSpacing(4)
+        caption = label(text, "cardText")
+        caption.setBuddy(widget)
+        widget.setAccessibleName(text)
+        if isinstance(widget, QComboBox):
+            widget.setMinimumContentsLength(10)
+            widget.setSizeAdjustPolicy(
+                QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+            )
+        column.addWidget(caption)
+        column.addWidget(widget)
+        row.addLayout(column, 1)
+    return row
 
 
 def icon_tile(key, size=48):
@@ -109,102 +130,27 @@ def icon_tile(key, size=48):
 class Page(QWidget):
     """Common page width, scroll behavior and typography."""
 
-    def __init__(self, page):
+    def __init__(self, page, *, show_heading=True):
         super().__init__()
         self.setObjectName("page")
         self.setProperty("role", "pageSurface")
         outer = QHBoxLayout(self)
-        outer.setContentsMargins(32, 30, 32, 36)
+        outer.setContentsMargins(24, 24, 24, 32)
         outer.setSpacing(0)
         body = QWidget()
         body.setObjectName("pageBody")
-        body.setMaximumWidth(1150)
+        body.setMaximumWidth(1440)
         self.content = QVBoxLayout(body)
         self.content.setContentsMargins(0, 0, 0, 0)
         self.content.setSpacing(16)
-        self.content.addWidget(label(page.title, "pageHeading"))
-        self.content.addWidget(label(page.description, "pageDescription", True))
-        self.content.addSpacing(5)
+        if show_heading:
+            header = QVBoxLayout()
+            header.setSpacing(4)
+            header.addWidget(label(page.title, "pageHeading"))
+            header.addWidget(label(page.description, "pageDescription", True))
+            self.content.addLayout(header)
         outer.addWidget(body, 1)
         outer.addStretch(0)
-
-
-class OverviewPage(Page):
-    def __init__(self, navigate):
-        super().__init__(PAGES["overview"])
-        self.setObjectName("overviewPage")
-
-        project = QFrame()
-        project.setObjectName("projectCard")
-        project_layout = QHBoxLayout(project)
-        project_layout.setContentsMargins(24, 26, 24, 26)
-        project_layout.setSpacing(18)
-        project_layout.addWidget(icon_tile("projects", 56), alignment=Qt.AlignmentFlag.AlignTop)
-        project_text = QVBoxLayout()
-        project_text.setSpacing(8)
-        project_text.addWidget(label("CURRENT PROJECT", "eyebrow"))
-        self.active_title = label("No project open", "projectHeading", True)
-        project_text.addWidget(self.active_title)
-        self.active_detail = label(
-            "A project keeps data sources, processing rules and results together.",
-            "cardText",
-            True,
-        )
-        project_text.addWidget(self.active_detail)
-        project_layout.addLayout(project_text, 1)
-        project_layout.addWidget(
-            action("Go to projects", "openProjectsButton", "projects", navigate, True),
-            alignment=Qt.AlignmentFlag.AlignVCenter,
-        )
-        self.content.addWidget(project)
-        self.content.addSpacing(12)
-
-        self.content.addWidget(label("Workflow", "sectionHeading"))
-        self.content.addWidget(
-            label("Explore the tools for preparing and analyzing structured data.", "cardText", True)
-        )
-        tiles = QGridLayout()
-        tiles.setContentsMargins(0, 0, 0, 0)
-        tiles.setSpacing(14)
-        for index, (key, title, detail, button_text) in enumerate(
-            (
-                ("import", "Connect data", "Import CSV, Excel, JSON, Parquet or SQLite sources.", "Import data"),
-                (
-                    "pipelines",
-                    "Prepare data",
-                    "Create reusable cleaning and transformation steps.",
-                    "View pipelines",
-                ),
-                (
-                    "dashboard",
-                    "Analyze results",
-                    "Explore processed data and generate insights.",
-                    "View dashboard",
-                ),
-            )
-        ):
-            frame = card()
-            tile_layout = QVBoxLayout(frame)
-            tile_layout.setContentsMargins(18, 20, 18, 18)
-            tile_layout.setSpacing(12)
-            tile_layout.addWidget(icon_tile(key))
-            tile_layout.addWidget(label(title, "cardHeading", True))
-            tile_layout.addWidget(label(detail, "cardText", True))
-            tile_layout.addStretch()
-            tile_layout.addWidget(action(button_text, f"open_{key}", key, navigate))
-            tiles.addWidget(frame, 0, index)
-            tiles.setColumnStretch(index, 1)
-        self.content.addLayout(tiles)
-        self.content.addStretch()
-
-    def set_active_project(self, project):
-        self.active_title.setText(project.name if project else "No project open")
-        self.active_detail.setText(
-            str(project.workspace)
-            if project
-            else "A project keeps data sources, processing rules and results together."
-        )
-        self.active_detail.setToolTip(str(project.workspace) if project else "")
 
 
 class PlaceholderPage(Page):

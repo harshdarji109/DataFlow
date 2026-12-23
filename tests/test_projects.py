@@ -166,7 +166,7 @@ def test_project_page_real_workflow(qtbot, store, tmp_path, monkeypatch):
     assert page.table.rowCount() == 1
     qtbot.mouseClick(page.open_button, Qt.MouseButton.LeftButton)
     window.navigate("overview")
-    assert window._pages["overview"].active_title.text() == "Attendance"
+    assert window._pages["overview"].title.text() == "Attendance"
     window.navigate("projects")
     qtbot.mouseClick(page.close_button, Qt.MouseButton.LeftButton)
     assert store.active_project() is None

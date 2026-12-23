@@ -7,9 +7,9 @@ from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
     QDateTimeEdit,
-    QFormLayout,
     QHBoxLayout,
     QSpinBox,
+    QTabWidget,
     QVBoxLayout,
 )
 
@@ -17,7 +17,7 @@ from dataflow.engine.scheduler import execute_due
 from dataflow.storage.pipelines import PipelineStore
 from dataflow.storage.schedules import ScheduleStore, utc_text
 from dataflow.ui.data_widgets import DataPage, data_table, fill_table
-from dataflow.ui.pages import PAGES, card, label
+from dataflow.ui.pages import PAGES, card, fields, label
 from dataflow.ui.projects import _button
 
 
@@ -37,7 +37,6 @@ class SchedulePage(DataPage):
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(18, 18, 18, 18)
         layout.addWidget(label("Schedule a saved pipeline version", "sectionHeading"))
-        form = QFormLayout()
         self.version = QComboBox()
         self.when = QDateTimeEdit(QDateTime.currentDateTime().addSecs(60))
         self.when.setCalendarPopup(True)
@@ -46,10 +45,10 @@ class SchedulePage(DataPage):
         self.interval.setRange(0, 525600)
         self.interval.setSpecialValueText("Once")
         self.interval.setSuffix(" min")
-        form.addRow("Pipeline version", self.version)
-        form.addRow("Start (local time)", self.when)
-        form.addRow("Repeat interval", self.interval)
-        layout.addLayout(form)
+        layout.addLayout(fields(
+            ("Pipeline version", self.version), ("Start (local time)", self.when),
+            ("Repeat interval", self.interval)
+        ))
         layout.addWidget(
             label(
                 "DataFlow must be open. A missed repeating interval is coalesced into one run on reopen. Scheduled runs wait for other data operations.",
@@ -61,29 +60,29 @@ class SchedulePage(DataPage):
         layout.addWidget(self.add)
         layout.addWidget(self.notice)
         self.content.addWidget(panel)
+        tabs = QTabWidget()
+        tabs.setAccessibleName("Schedules and history")
         panel = card()
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(18, 18, 18, 18)
-        layout.addWidget(label("Saved schedules", "sectionHeading"))
         self.selection = QComboBox()
-        layout.addWidget(self.selection)
         row = QHBoxLayout()
+        row.addWidget(self.selection, 1)
         self.enable = _button("Enable", "enableSchedule", lambda: self._enable(True))
         self.disable = _button("Disable", "disableSchedule", lambda: self._enable(False))
         row.addWidget(self.enable)
         row.addWidget(self.disable)
-        row.addStretch()
         layout.addLayout(row)
         self.table = data_table("scheduleTable", 200)
         layout.addWidget(self.table)
-        self.content.addWidget(panel)
+        tabs.addTab(panel, "Saved schedules")
         panel = card()
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(18, 18, 18, 18)
-        layout.addWidget(label("Scheduled execution history", "sectionHeading"))
         self.history = data_table("scheduleHistory", 210)
         layout.addWidget(self.history)
-        self.content.addWidget(panel)
+        tabs.addTab(panel, "Execution history")
+        self.content.addWidget(tabs)
         self.content.addStretch()
         self.version.currentIndexChanged.connect(self.update_controls)
         self.selection.currentIndexChanged.connect(self.update_controls)

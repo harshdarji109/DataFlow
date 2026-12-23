@@ -153,8 +153,11 @@ class StepDialog(QDialog):
         self.result_step = None
         self.widgets = {}
         self.layout = QVBoxLayout(self)
-        self.layout.addWidget(label("Configure processing step", "sectionHeading"))
+        self.layout.setContentsMargins(20, 20, 20, 20)
+        self.layout.setSpacing(12)
+        self.layout.addWidget(label(self.windowTitle(), "sectionHeading"))
         self.kind = QComboBox()
+        self.kind.setAccessibleName("Rule type")
         self.kind.addItems(SPECS)
         self.layout.addWidget(self.kind)
         self.form = QFormLayout()

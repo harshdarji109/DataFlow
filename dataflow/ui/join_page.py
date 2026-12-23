@@ -1,11 +1,11 @@
 """Join two saved sources and publish a new, reusable input with an audit manifest."""
 
-from PySide6.QtWidgets import QComboBox, QFormLayout, QHBoxLayout, QVBoxLayout
+from PySide6.QtWidgets import QComboBox, QHBoxLayout, QTabWidget, QVBoxLayout
 
 from dataflow.engine.joins import join_sources, save_join
 from dataflow.storage.sources import SourceStore
 from dataflow.ui.data_widgets import DataPage, data_table, fill_table
-from dataflow.ui.pages import PAGES, card, label
+from dataflow.ui.pages import PAGES, card, fields, label
 from dataflow.ui.projects import _button
 
 
@@ -18,20 +18,14 @@ class JoinPage(DataPage):
         panel = card()
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(18, 18, 18, 18)
-        form = QFormLayout()
         self.left, self.right = QComboBox(), QComboBox()
         self.left_key, self.right_key = QComboBox(), QComboBox()
         self.mode = QComboBox()
         self.mode.addItems(["left", "inner", "right", "full"])
-        for title, widget in (
-            ("Left source", self.left),
-            ("Left key", self.left_key),
-            ("Right source", self.right),
-            ("Right key", self.right_key),
-            ("Join type", self.mode),
-        ):
-            form.addRow(title, widget)
-        layout.addLayout(form)
+        layout.addLayout(fields(("Left source", self.left), ("Right source", self.right)))
+        layout.addLayout(fields(
+            ("Left key", self.left_key), ("Right key", self.right_key), ("Join type", self.mode)
+        ))
         layout.addWidget(
             label(
                 "Exact text keys; blank keys never match. Ambiguous duplicate keys are excluded and listed for review.",
@@ -48,18 +42,21 @@ class JoinPage(DataPage):
         layout.addLayout(row)
         layout.addWidget(self.notice)
         self.content.addWidget(panel)
+        tabs = QTabWidget()
+        tabs.setAccessibleName("Join results")
         for title, attr in (
-            ("Joined rows (first 100)", "result_table"),
-            ("Join issues (first 100)", "issue_table"),
+            ("Joined rows", "result_table"),
+            ("Join issues", "issue_table"),
         ):
             section = card()
             sl = QVBoxLayout(section)
             sl.setContentsMargins(18, 18, 18, 18)
-            sl.addWidget(label(title, "sectionHeading"))
+            sl.addWidget(label("First 100 records", "cardText"))
             table = data_table(attr, 210)
             setattr(self, attr, table)
             sl.addWidget(table)
-            self.content.addWidget(section)
+            tabs.addTab(section, title)
+        self.content.addWidget(tabs)
         self.content.addStretch()
         self.left.currentIndexChanged.connect(lambda: self._keys(self.left, self.left_key))
         self.right.currentIndexChanged.connect(lambda: self._keys(self.right, self.right_key))

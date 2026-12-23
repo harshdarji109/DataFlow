@@ -12,7 +12,7 @@ from dataflow.storage.pipelines import PipelineStore
 from dataflow.storage.sources import SourceStore
 from dataflow.ui.data_widgets import DataPage, data_table, fill_table
 from dataflow.ui.graph_editor import GraphEditor
-from dataflow.ui.pages import PAGES, action, card, label
+from dataflow.ui.pages import PAGES, action, card, fields, label
 from dataflow.ui.projects import _button
 from dataflow.ui.step_dialog import StepDialog
 
@@ -31,8 +31,8 @@ class PipelinePage(DataPage):
         self.positions = {}
         settings = card()
         layout = QVBoxLayout(settings)
-        layout.setContentsMargins(18, 18, 18, 18)
-        layout.addWidget(label("Pipeline settings", "sectionHeading"))
+        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setSpacing(8)
         self.saved = QComboBox()
         self.saved.setObjectName("savedPipelines")
         self.name = QLineEdit()
@@ -40,34 +40,30 @@ class PipelinePage(DataPage):
         self.name.setObjectName("pipelineName")
         self.source = QComboBox()
         self.source.setObjectName("pipelineSource")
-        for title, widget in [
-            ("Saved version", self.saved),
-            ("Name", self.name),
-            ("Saved source", self.source),
-        ]:
-            layout.addWidget(label(title, "cardText"))
-            layout.addWidget(widget)
+        layout.addLayout(fields(
+            ("Saved version", self.saved), ("Name", self.name), ("Saved source", self.source)
+        ))
         row = QHBoxLayout()
         self.new = _button("New pipeline", "newPipeline", self._new)
         self.template = QComboBox()
         self.template.addItems(["Sales example", "Attendance example"])
         self.load_template = _button("Load example", "loadTemplate", self._template)
-        for widget in (self.new, self.template, self.load_template):
-            row.addWidget(widget)
+        row.addWidget(self.new)
         row.addStretch()
+        for widget in (self.template, self.load_template):
+            row.addWidget(widget)
         layout.addLayout(row)
         layout.addWidget(self.notice)
         self.content.addWidget(settings)
         body = card()
         bl = QVBoxLayout(body)
         bl.setContentsMargins(18, 18, 18, 18)
-        bl.addWidget(label("Ordered processing steps", "sectionHeading"))
         graph_row = QHBoxLayout()
-        self.graph_button = _button("Visual graph editor", "openGraph", self._graph, primary=True)
+        graph_row.addWidget(label("Processing steps", "sectionHeading"), 1)
+        self.graph_button = _button("Open graph", "openGraph", self._graph)
         self.linear_button = _button("Use list order", "linearOrder", self._linear)
         graph_row.addWidget(self.graph_button)
         graph_row.addWidget(self.linear_button)
-        graph_row.addStretch()
         bl.addLayout(graph_row)
         self.table = data_table("pipelineSteps", 235)
         bl.addWidget(self.table)
@@ -108,12 +104,15 @@ class PipelinePage(DataPage):
             True,
         )
         comparison_layout.addWidget(self.preview_notice)
-        comparison_layout.addWidget(label("Before", "cardHeading"))
-        self.before = data_table("pipelineBefore", 150)
-        comparison_layout.addWidget(self.before)
-        comparison_layout.addWidget(label("After", "cardHeading"))
-        self.after = data_table("pipelineAfter", 150)
-        comparison_layout.addWidget(self.after)
+        comparisons = QHBoxLayout()
+        self.before = data_table("pipelineBefore", 180)
+        self.after = data_table("pipelineAfter", 180)
+        for title, table in (("Before", self.before), ("After", self.after)):
+            pane = QVBoxLayout()
+            pane.addWidget(label(title, "cardHeading"))
+            pane.addWidget(table)
+            comparisons.addLayout(pane, 1)
+        comparison_layout.addLayout(comparisons)
         self.content.addWidget(comparison)
         self.content.addWidget(action("Import data", "pipelineImport", "import", navigate))
         self.content.addStretch()

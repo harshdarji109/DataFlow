@@ -18,7 +18,7 @@ from dataflow.engine.profiling import suggest_type
 from dataflow.engine.readers import ReaderError, ReadOptions, fingerprint, preview_dataset
 from dataflow.storage.sources import SourceStore
 from dataflow.ui.data_widgets import DataPage, data_table, fill_table
-from dataflow.ui.pages import PAGES, action, card, label
+from dataflow.ui.pages import PAGES, action, card, fields, label
 from dataflow.ui.projects import OPERATION_ERRORS, _button
 
 DELIMITERS = {"Comma (,)": ",", "Semicolon (;)": ";", "Tab": "\t", "Pipe (|)": "|"}
@@ -44,12 +44,11 @@ class ImportPage(DataPage):
         self.source_id = None
         self.loading = False
         self.back = action("Go to projects", "back_import", "projects", navigate)
-        self.content.addWidget(self.back)
         settings = card()
         layout = QVBoxLayout(settings)
         layout.setContentsMargins(18, 18, 18, 18)
         layout.setSpacing(12)
-        layout.addWidget(label("Source settings", "sectionHeading"))
+        layout.addWidget(label("Choose a source", "sectionHeading"))
         form = QFormLayout()
         self.sources = QComboBox()
         self.sources.setObjectName("savedSources")
@@ -89,14 +88,11 @@ class ImportPage(DataPage):
         sheet_row = QHBoxLayout()
         sheet_row.addWidget(self.sheet, 1)
         sheet_row.addWidget(self.load_sheets)
-        csv_row = QHBoxLayout()
-        csv_row.addWidget(self.encoding, 1)
-        csv_row.addWidget(label("Delimiter", "cardText"))
-        csv_row.addWidget(self.delimiter, 1)
-        form.addRow("Encoding", csv_row)
-        form.addRow("Header row", self.header)
         form.addRow("Sheet / table", sheet_row)
         layout.addLayout(form)
+        layout.addLayout(fields(
+            ("Encoding", self.encoding), ("Delimiter", self.delimiter), ("Header row", self.header)
+        ))
         self.hint = label(
             "Header row is 1-based. Choose 0 for generated column names.", "cardText", True
         )
@@ -110,6 +106,7 @@ class ImportPage(DataPage):
         for button in (self.preview_button, self.save_button, self.profile_button):
             buttons.addWidget(button)
         buttons.addStretch()
+        buttons.addWidget(self.back)
         layout.addLayout(buttons)
         layout.addWidget(self.notice)
         self.content.addWidget(settings)
@@ -119,7 +116,7 @@ class ImportPage(DataPage):
         preview_layout.addWidget(label("Data preview", "sectionHeading"))
         self.preview_detail = label("Choose a file to inspect up to 100 records.", "cardText", True)
         preview_layout.addWidget(self.preview_detail)
-        self.table = data_table("previewTable", 250)
+        self.table = data_table("previewTable", 300)
         preview_layout.addWidget(self.table)
         self.types = label("", "cardText", True)
         preview_layout.addWidget(self.types)

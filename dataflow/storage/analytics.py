@@ -293,12 +293,21 @@ class AnalyticsStore:
             )
         return count
 
-    def list_runs(self):
+    def list_runs(self, *, status=None, limit=None):
         if not self.path.exists():
             return []
+        query = """SELECT run_id,name,version_no,status,started_at,ended_at,source,input_count,
+            accepted,excluded,flagged,error,columns_json,types_json FROM runs"""
+        params = []
+        if status is not None:
+            query += " WHERE status=?"
+            params.append(status)
+        query += " ORDER BY started_at DESC,rowid DESC"
+        if limit is not None:
+            query += " LIMIT ?"
+            params.append(limit)
         with self.connect() as db:
-            rows = db.execute("""SELECT run_id,name,version_no,status,started_at,ended_at,source,input_count,
-                accepted,excluded,flagged,error,columns_json,types_json FROM runs ORDER BY started_at DESC,rowid DESC""").fetchall()
+            rows = db.execute(query, params).fetchall()
         return [Run(*r[:12], tuple(json.loads(r[12])), tuple(json.loads(r[13]))) for r in rows]
 
     def get(self, run_id):
@@ -362,3 +371,36 @@ class AnalyticsStore:
                 self.clean_query(run) + (" LIMIT ?" if limit is not None else ""),
                 [limit] if limit is not None else [],
             ).fetchall()
+
+    def review_rows(self, run, *, status=None, limit=100, offset=0):
+        """Page through a completed snapshot with one outcome per input row."""
+        if run.status != "completed":
+            raise ProjectError("Only completed runs have row outcomes.")
+        clean_columns = "".join(f", c.c{i}" for i in range(len(run.columns)))
+        with self.connect() as db:
+            source = db.execute("SELECT source_json FROM runs WHERE run_id=?", [run.run_id]).fetchone()
+            if source is None:
+                raise ProjectError("Run does not exist in this project.")
+            source_columns = tuple(json.loads(source[0])["columns"])
+            query = f"""SELECT o.source_row, o.status, o.flagged, e.reason, e.original_json
+                {clean_columns}
+                FROM row_outcomes o
+                LEFT JOIN review_events e ON e.run_id=o.run_id AND e.source_row=o.source_row AND e.excluded
+                LEFT JOIN {_table(run.run_id)} c ON c.source_row=o.source_row
+                WHERE o.run_id=?"""
+            params = [run.run_id]
+            if status is not None:
+                query += " AND o.status=?"
+                params.append(status)
+            rows = db.execute(
+                query + " ORDER BY o.source_row LIMIT ? OFFSET ?", [*params, limit, offset]
+            ).fetchall()
+        columns = {
+            "accepted": run.columns,
+            "excluded": source_columns,
+        }.get(status, tuple(dict.fromkeys((*source_columns, *run.columns))))
+        records = []
+        for number, outcome, flagged, reason, original, *clean in rows:
+            values = json.loads(original) if original else dict(zip(run.columns, clean, strict=True))
+            records.append((number, outcome, flagged, reason, tuple(values.get(c) for c in columns)))
+        return columns, records
