@@ -1,0 +1,115 @@
+"""Immutable pipeline versions in the existing project metadata database."""
+
+import json
+from dataclasses import dataclass, field
+from uuid import uuid4
+
+from dataflow.engine.dataset import Dataset
+from dataflow.engine.pipeline import Step, validate_pipeline
+from dataflow.storage.metadata import ProjectError, _connect, _now
+from dataflow.storage.sources import SourceStore
+
+
+@dataclass(frozen=True)
+class PipelineVersion:
+    pipeline_id: str
+    version_id: str
+    name: str
+    version_no: int
+    source_id: str
+    steps: tuple[Step, ...]
+    created_at: str
+    positions: dict = field(default_factory=dict)
+
+
+class PipelineStore:
+    def __init__(self, project):
+        self.project = project
+        self.sources = SourceStore(project)
+
+    @staticmethod
+    def _decode(row):
+        return PipelineVersion(
+            row["pipeline_id"],
+            row["version_id"],
+            row["name"],
+            row["version_no"],
+            row["source_id"],
+            tuple(Step.from_dict(s) for s in json.loads(row["steps_json"])),
+            row["created_at"],
+            json.loads(row["layout_json"]) if "layout_json" in tuple(row.keys()) else {},
+        )
+
+    def list_versions(self):
+        with _connect(self.project.database_path, mode="ro") as db:
+            self.sources._verify(db)
+            if not db.execute(
+                "SELECT 1 FROM sqlite_master WHERE name='pipeline_versions' AND type='table'"
+            ).fetchone():
+                return []
+            rows = db.execute(
+                """SELECT p.pipeline_id,v.* FROM pipelines p JOIN pipeline_versions v
+                ON p.pipeline_id=v.pipeline_id WHERE p.project_id=? ORDER BY p.name, v.version_no DESC""",
+                (self.project.project_id,),
+            ).fetchall()
+        return [self._decode(row) for row in rows]
+
+    def save(self, name, source_id, steps, *, pipeline_id=None, positions=None):
+        name = name.strip()
+        if not name or len(name) > 100:
+            raise ProjectError("Enter a pipeline name between 1 and 100 characters.")
+        source = next((s for s in self.sources.list_sources() if s.source_id == source_id), None)
+        if source is None:
+            raise ProjectError("Select a saved source in this project.")
+        ordered, _ = validate_pipeline(Dataset.from_rows(source.columns, []), steps)
+        if not ordered or not any(s.enabled for s in ordered):
+            raise ProjectError("Add at least one enabled processing step.")
+        with _connect(self.project.database_path) as db:
+            self.sources._verify(db, write=True)
+            db.execute("""CREATE TABLE IF NOT EXISTS pipelines (pipeline_id TEXT PRIMARY KEY,
+                project_id TEXT NOT NULL REFERENCES projects(project_id), name TEXT NOT NULL)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS pipeline_versions (version_id TEXT PRIMARY KEY,
+                pipeline_id TEXT NOT NULL REFERENCES pipelines(pipeline_id), name TEXT NOT NULL,
+                version_no INTEGER NOT NULL, source_id TEXT NOT NULL REFERENCES sources(source_id),
+                steps_json TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(pipeline_id,version_no))""")
+            db.execute("BEGIN IMMEDIATE")
+            if "layout_json" not in {
+                r[1] for r in db.execute("PRAGMA table_info(pipeline_versions)")
+            }:
+                db.execute(
+                    "ALTER TABLE pipeline_versions ADD COLUMN layout_json TEXT NOT NULL DEFAULT '{}'"
+                )
+            if pipeline_id:
+                if not db.execute(
+                    "SELECT 1 FROM pipelines WHERE pipeline_id=? AND project_id=?",
+                    (pipeline_id, self.project.project_id),
+                ).fetchone():
+                    raise ProjectError("Pipeline no longer exists in this project.")
+                db.execute("UPDATE pipelines SET name=? WHERE pipeline_id=?", (name, pipeline_id))
+            else:
+                pipeline_id = uuid4().hex
+                db.execute(
+                    "INSERT INTO pipelines VALUES (?,?,?)",
+                    (pipeline_id, self.project.project_id, name),
+                )
+            version_no = db.execute(
+                "SELECT COALESCE(MAX(version_no),0)+1 FROM pipeline_versions WHERE pipeline_id=?",
+                (pipeline_id,),
+            ).fetchone()[0]
+            version_id, created = uuid4().hex, _now()
+            db.execute(
+                "INSERT INTO pipeline_versions (version_id,pipeline_id,name,version_no,source_id,steps_json,created_at,layout_json) VALUES (?,?,?,?,?,?,?,?)",
+                (
+                    version_id,
+                    pipeline_id,
+                    name,
+                    version_no,
+                    source_id,
+                    json.dumps([s.to_dict() for s in ordered]),
+                    created,
+                    json.dumps(positions or {}, allow_nan=False),
+                ),
+            )
+        return PipelineVersion(
+            pipeline_id, version_id, name, version_no, source_id, ordered, created, positions or {}
+        )

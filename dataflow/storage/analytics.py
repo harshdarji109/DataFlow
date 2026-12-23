@@ -1,0 +1,364 @@
+"""Project-scoped DuckDB run snapshots. Completed results are committed atomically."""
+
+import json
+import re
+from contextlib import contextmanager
+from dataclasses import asdict, dataclass
+from datetime import date
+from decimal import Decimal
+from itertools import islice
+from uuid import uuid4
+
+from dataflow.engine.rules.common import missing
+from dataflow.storage.metadata import ProjectError, _connect, _now
+from dataflow.storage.sources import SourceStore
+
+
+def _json(value):
+    return json.dumps(value, default=str, ensure_ascii=False, allow_nan=False)
+
+
+def quote(name):
+    return '"' + name.replace('"', '""') + '"'
+
+
+def _table(run_id):
+    if not re.fullmatch("[0-9a-f]{32}", run_id):
+        raise ProjectError("Invalid run identifier.")
+    return "clean_" + run_id
+
+
+def _type(values):
+    present = [v for v in values if v is not None]
+    if present and all(isinstance(v, date) for v in present):
+        return "DATE"
+    if present and all(isinstance(v, (int, Decimal)) and not isinstance(v, bool) for v in present):
+        nums = [Decimal(v) for v in present]
+        scale = max(0, max(-v.as_tuple().exponent for v in nums))
+        whole = max(1, max(v.adjusted() + 1 for v in nums))
+        if scale + whole <= 38:
+            return f"DECIMAL({max(1, scale + whole)},{scale})"
+    return "VARCHAR"
+
+
+def _insert_rows(db, table, rows, width):
+    """Bound multi-row statements reduce per-row SQL overhead without changing value types."""
+    source = iter(rows)
+    limit = max(1, min(256, 16000 // width))
+    placeholders = "(" + ",".join("?" for _ in range(width)) + ")"
+    while batch := list(islice(source, limit)):
+        db.execute(
+            f"INSERT INTO {table} VALUES " + ",".join([placeholders] * len(batch)),
+            [value for row in batch for value in row],
+        )
+
+
+@dataclass(frozen=True)
+class Run:
+    run_id: str
+    name: str
+    version_no: int
+    status: str
+    started_at: str
+    ended_at: str | None
+    source: str
+    input_count: int | None
+    accepted: int | None
+    excluded: int | None
+    flagged: int | None
+    error: str | None
+    columns: tuple[str, ...]
+    types: tuple[str, ...]
+
+
+class AnalyticsStore:
+    def __init__(self, project):
+        self.project = project
+        self.path = project.workspace / "analytics.duckdb"
+
+    @contextmanager
+    def connect(self, *, write=False):
+        import duckdb
+
+        with _connect(self.project.database_path, mode="ro") as db:
+            SourceStore(self.project)._verify(db, write=write)
+        exists = self.path.exists()
+        if not write and not exists:
+            raise ProjectError("No analytical runs exist in this project.")
+        db = duckdb.connect(str(self.path))
+        try:
+            if write and not exists:
+                db.execute(
+                    "CREATE TABLE IF NOT EXISTS dataflow_identity (project_id VARCHAR PRIMARY KEY)"
+                )
+                db.execute(
+                    "INSERT INTO dataflow_identity SELECT ? WHERE NOT EXISTS (SELECT 1 FROM dataflow_identity)",
+                    [self.project.project_id],
+                )
+            if not db.execute(
+                "SELECT 1 FROM information_schema.tables WHERE table_name='dataflow_identity'"
+            ).fetchone():
+                raise ProjectError("Existing analytics file is not a DataFlow database.")
+            identity = db.execute("SELECT project_id FROM dataflow_identity").fetchall()
+            if identity != [(self.project.project_id,)]:
+                raise ProjectError("Analytics database belongs to a different project.")
+            if write:
+                db.execute("""CREATE TABLE IF NOT EXISTS runs (run_id VARCHAR PRIMARY KEY, name VARCHAR,
+                    version_no INTEGER, status VARCHAR, started_at VARCHAR, ended_at VARCHAR,
+                    source VARCHAR, input_count BIGINT, accepted BIGINT, excluded BIGINT, flagged BIGINT,
+                    error VARCHAR, columns_json VARCHAR, types_json VARCHAR, version_json VARCHAR, source_json VARCHAR)""")
+                db.execute("""CREATE TABLE IF NOT EXISTS run_logs (run_id VARCHAR, ordinal INTEGER, step_id VARCHAR,
+                    operation VARCHAR, status VARCHAR, rows_in BIGINT, rows_out BIGINT, excluded BIGINT,
+                    flagged BIGINT, filtered BIGINT, elapsed_ms DOUBLE, notes VARCHAR)""")
+                db.execute("""CREATE TABLE IF NOT EXISTS review_events (run_id VARCHAR, ordinal BIGINT,
+                    source_row BIGINT, step_id VARCHAR, code VARCHAR, reason VARCHAR, excluded BOOLEAN,
+                    column_name VARCHAR, related_row BIGINT, original_json VARCHAR, working_json VARCHAR)""")
+                db.execute("""CREATE TABLE IF NOT EXISTS row_outcomes (run_id VARCHAR, source_row BIGINT,
+                    status VARCHAR, flagged BOOLEAN, excluded_step VARCHAR)""")
+                db.execute("""CREATE TABLE IF NOT EXISTS quality_columns (run_id VARCHAR, ordinal INTEGER,
+                    column_name VARCHAR, storage_type VARCHAR, missing BIGINT, distinct_values BIGINT)""")
+            yield db
+        finally:
+            db.close()
+
+    def start(self, version, source):
+        run_id = uuid4().hex
+        with self.connect(write=True) as db:
+            db.execute(
+                """INSERT INTO runs VALUES (?,?,?,?,?,NULL,?,NULL,NULL,NULL,NULL,NULL,'[]','[]',?,?)""",
+                [
+                    run_id,
+                    version.name,
+                    version.version_no,
+                    "running",
+                    _now(),
+                    source.title,
+                    _json({**asdict(version), "steps": [s.to_dict() for s in version.steps]}),
+                    _json({**asdict(source), "path": str(source.path)}),
+                ],
+            )
+        return run_id
+
+    @staticmethod
+    def _logs(db, run_id, logs):
+        if logs:
+            db.executemany(
+                "INSERT INTO run_logs VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                [
+                    (
+                        run_id,
+                        i,
+                        log.step_id,
+                        log.operation,
+                        log.status,
+                        log.rows_in,
+                        log.rows_out,
+                        log.excluded,
+                        log.flagged,
+                        log.filtered,
+                        log.elapsed_ms,
+                        _json(log.notes),
+                    )
+                    for i, log in enumerate(logs)
+                ],
+            )
+
+    def complete(self, run_id, result):
+        table = _table(run_id)
+        columns = result.clean.columns
+        types = tuple(_type([r.values[i] for r in result.clean.rows]) for i in range(len(columns)))
+        with self.connect(write=True) as db:
+            db.execute("BEGIN TRANSACTION")
+            try:
+                self._require_running(db, run_id)
+                db.execute(
+                    f"CREATE TABLE {table} (source_row BIGINT, "
+                    + ", ".join(f"c{i} {t}" for i, t in enumerate(types))
+                    + ")"
+                )
+                if result.clean.rows:
+                    rows = (
+                        (
+                            r.source_row,
+                            *(
+                                str(v) if t == "VARCHAR" and v is not None else v
+                                for v, t in zip(r.values, types, strict=True)
+                            ),
+                        )
+                        for r in result.clean.rows
+                    )
+                    _insert_rows(db, table, rows, len(types) + 1)
+                if result.review:
+                    _insert_rows(
+                        db,
+                        "review_events",
+                        (
+                            (
+                                run_id,
+                                i,
+                                e.source_row,
+                                e.step_id,
+                                e.code,
+                                e.reason,
+                                e.excluded,
+                                e.column,
+                                e.related_row,
+                                _json(e.original),
+                                _json(dict(zip(e.working_columns, e.working_values, strict=True))),
+                            )
+                            for i, e in enumerate(result.review)
+                        ),
+                        11,
+                    )
+                if result.outcomes:
+                    _insert_rows(
+                        db,
+                        "row_outcomes",
+                        (
+                            (run_id, o.source_row, o.status, o.flagged, o.excluded_step)
+                            for o in result.outcomes
+                        ),
+                        5,
+                    )
+                self._logs(db, run_id, result.step_logs)
+                stats = []
+                for i, (column, kind) in enumerate(zip(columns, types, strict=True)):
+                    values = [r.values[i] for r in result.clean.rows]
+                    stats.append(
+                        (
+                            run_id,
+                            i,
+                            column,
+                            kind,
+                            sum(missing(v) for v in values),
+                            len({v for v in values if not missing(v)}),
+                        )
+                    )
+                db.executemany("INSERT INTO quality_columns VALUES (?,?,?,?,?,?)", stats)
+                db.execute(
+                    """UPDATE runs SET status='completed', ended_at=?, input_count=?, accepted=?, excluded=?,
+                    flagged=?, columns_json=?, types_json=? WHERE run_id=?""",
+                    [
+                        _now(),
+                        result.input_count,
+                        result.accepted_count,
+                        result.excluded_count,
+                        result.flagged_count,
+                        _json(columns),
+                        _json(types),
+                        run_id,
+                    ],
+                )
+                db.execute("COMMIT")
+            except BaseException:
+                db.execute("ROLLBACK")
+                raise
+
+    @staticmethod
+    def _require_running(db, run_id):
+        if db.execute("SELECT status FROM runs WHERE run_id=?", [run_id]).fetchone() != (
+            "running",
+        ):
+            raise ProjectError("Run is not active.")
+
+    def fail(self, run_id, status, error, logs=()):
+        if status not in ("failed", "cancelled"):
+            raise ProjectError("Invalid terminal run status.")
+        with self.connect(write=True) as db:
+            db.execute("BEGIN TRANSACTION")
+            try:
+                self._require_running(db, run_id)
+                self._logs(db, run_id, logs)
+                db.execute(
+                    "UPDATE runs SET status=?, ended_at=?, error=? WHERE run_id=?",
+                    [status, _now(), error, run_id],
+                )
+                db.execute("COMMIT")
+            except BaseException:
+                db.execute("ROLLBACK")
+                raise
+
+    def recover_interrupted(self):
+        """Mark unfinished attempts as failed, only under the exclusive execution lease."""
+        if not self.path.exists():
+            return 0
+        with self.connect(write=True) as db:
+            count = db.execute("SELECT count(*) FROM runs WHERE status='running'").fetchone()[0]
+            db.execute(
+                "UPDATE runs SET status='failed', ended_at=?, error=? WHERE status='running'",
+                [
+                    _now(),
+                    "Interrupted: the previous execution ended before publishing results. Start a new run to retry.",
+                ],
+            )
+        return count
+
+    def list_runs(self):
+        if not self.path.exists():
+            return []
+        with self.connect() as db:
+            rows = db.execute("""SELECT run_id,name,version_no,status,started_at,ended_at,source,input_count,
+                accepted,excluded,flagged,error,columns_json,types_json FROM runs ORDER BY started_at DESC,rowid DESC""").fetchall()
+        return [Run(*r[:12], tuple(json.loads(r[12])), tuple(json.loads(r[13]))) for r in rows]
+
+    def get(self, run_id):
+        run = next((r for r in self.list_runs() if r.run_id == run_id), None)
+        if not run:
+            raise ProjectError("Run does not exist in this project.")
+        return run
+
+    def logs(self, run_id):
+        with self.connect() as db:
+            return db.execute(
+                """SELECT step_id,operation,status,rows_in,rows_out,excluded,flagged,filtered,elapsed_ms,notes
+                FROM run_logs WHERE run_id=? ORDER BY ordinal""",
+                [run_id],
+            ).fetchall()
+
+    def quality(self, run_id):
+        with self.connect() as db:
+            if not db.execute(
+                "SELECT 1 FROM information_schema.tables WHERE table_name='quality_columns'"
+            ).fetchone():
+                return []
+            return db.execute(
+                "SELECT column_name,storage_type,missing,distinct_values FROM quality_columns WHERE run_id=? ORDER BY ordinal",
+                [run_id],
+            ).fetchall()
+
+    def review_codes(self, run_id):
+        with self.connect() as db:
+            return [
+                row[0]
+                for row in db.execute(
+                    "SELECT DISTINCT code FROM review_events WHERE run_id=? ORDER BY code", [run_id]
+                ).fetchall()
+            ]
+
+    def review(self, run_id, limit=None, *, code=None):
+        with self.connect() as db:
+            sql = """SELECT source_row,step_id,code,reason,excluded,column_name,related_row,original_json,working_json
+                FROM review_events WHERE run_id=?"""
+            params = [run_id]
+            if code is not None:
+                sql += " AND code=?"
+                params.append(code)
+            sql += " ORDER BY ordinal"
+            if limit is not None:
+                sql += " LIMIT ?"
+                params.append(limit)
+            return db.execute(sql, params).fetchall()
+
+    def clean_query(self, run):
+        if run.status != "completed":
+            raise ProjectError("Only completed runs have clean results.")
+        # Internal column names prevent collisions with SQL keywords or source headers.
+        return f"SELECT {', '.join(f'c{i}' for i in range(len(run.columns)))} FROM {_table(run.run_id)} ORDER BY source_row"
+
+    def clean(self, run_id, limit=None):
+        run = self.get(run_id)
+        with self.connect() as db:
+            return db.execute(
+                self.clean_query(run) + (" LIMIT ?" if limit is not None else ""),
+                [limit] if limit is not None else [],
+            ).fetchall()

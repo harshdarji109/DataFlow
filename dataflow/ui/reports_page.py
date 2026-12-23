@@ -1,0 +1,147 @@
+"""Export selected completed run and quality report through native file dialogs."""
+
+from pathlib import Path
+
+from PySide6.QtWidgets import QComboBox, QFileDialog, QFormLayout, QVBoxLayout
+
+from dataflow.reports.exporters import export_run
+from dataflow.reports.quality_report import export_quality
+from dataflow.storage.analytics import AnalyticsStore
+from dataflow.ui.data_widgets import DataPage
+from dataflow.ui.pages import PAGES, card, label
+from dataflow.ui.projects import _button
+
+
+class ReportsPage(DataPage):
+    def __init__(self):
+        super().__init__(PAGES["reports"])
+        self.runs = []
+        panel = card()
+        l = QVBoxLayout(panel)
+        l.setContentsMargins(18, 18, 18, 18)
+        l.addWidget(label("Export completed results", "sectionHeading"))
+        form = QFormLayout()
+        self.selection = QComboBox()
+        self.selection.setObjectName("exportRun")
+        self.kind = QComboBox()
+        self.kind.addItems(["Clean dataset", "Review records", "Quality report"])
+        self.kind.setObjectName("exportKind")
+        self.format = QComboBox()
+        self.format.setObjectName("exportFormat")
+        form.addRow("Run", self.selection)
+        form.addRow("Export", self.kind)
+        form.addRow("Format", self.format)
+        l.addLayout(form)
+        self.summary = label("", "cardText", True)
+        l.addWidget(self.summary)
+        self.export = _button(
+            "Choose location & export", "exportResults", self._export, primary=True
+        )
+        l.addWidget(self.export)
+        l.addWidget(self.notice)
+        l.addWidget(
+            label(
+                "CSV preserves raw text; use XLSX for spreadsheet-safe text cells. Quality reports include counts and step history, not raw review values.",
+                "cardText",
+                True,
+            )
+        )
+        self.content.addWidget(panel)
+        self.content.addStretch()
+        self.kind.currentIndexChanged.connect(self._formats)
+        self.selection.currentIndexChanged.connect(self._select)
+        self._formats()
+        self.set_project(None)
+
+    def set_project(self, project):
+        if self.project and project and self.project.project_id == project.project_id:
+            self.project = project
+            return
+        self.project = project
+        self.generation += 1
+        self.refresh_sources()
+
+    def refresh_sources(self, selected=None):
+        if self.busy:
+            return
+        selected = selected or self.selection.currentData()
+        self.selection.blockSignals(True)
+        self.selection.clear()
+        self.selection.addItem("Select completed run", None)
+        try:
+            self.runs = (
+                [r for r in AnalyticsStore(self.project).list_runs() if r.status == "completed"]
+                if self.project
+                else []
+            )
+            for r in self.runs:
+                self.selection.addItem(f"{r.name} v{r.version_no} · {r.run_id[:8]}", r.run_id)
+            self.selection.setCurrentIndex(
+                max(0, self.selection.findData(selected)) or (1 if self.runs else 0)
+            )
+        except Exception as exc:  # noqa: BLE001 - UI error boundary
+            self.notice.setText(str(exc))
+        finally:
+            self.selection.blockSignals(False)
+        self._select()
+
+    def _formats(self, *_):
+        self.format.clear()
+        self.format.addItems(
+            ["HTML"] if self.kind.currentIndex() == 2 else ["CSV", "XLSX", "Parquet"]
+        )
+        self.update_controls()
+
+    def _select(self, *_):
+        run = next((r for r in self.runs if r.run_id == self.selection.currentData()), None)
+        self.summary.setText(
+            f"{run.accepted} accepted · {run.excluded} excluded · {run.flagged} flagged rows"
+            if run
+            else "Complete a pipeline run to export its results."
+        )
+        self.update_controls()
+
+    def _export(self):
+        if not self.project or not self.selection.currentData():
+            return
+        extension = self.format.currentText().lower()
+        kind = ("clean", "review", "quality")[self.kind.currentIndex()]
+        run_id = self.selection.currentData()
+        default = self.project.workspace / f"{kind}_{run_id[:8]}.{extension}"
+        target, _ = QFileDialog.getSaveFileName(
+            self, "Save export", str(default), f"{extension.upper()} (*.{extension})"
+        )
+        if not target:
+            return
+        if not Path(target).suffix:
+            target += f".{extension}"
+        if Path(target).suffix.lower() != f".{extension}":
+            self.notice.setText("Choose the selected file extension.")
+            return
+        self.export_to(target, kind, overwrite=Path(target).exists())
+
+    def export_to(self, target, kind, *, overwrite=False):
+        project = self.project
+        run_id = self.selection.currentData()
+        if not project or not run_id:
+            return
+
+        def write():
+            store = AnalyticsStore(project)
+            return (
+                export_quality(store, run_id, target, overwrite=overwrite)
+                if kind == "quality"
+                else export_run(store, run_id, target, kind=kind, overwrite=overwrite)
+            )
+
+        self.run_task(
+            write,
+            lambda path: self.notice.setText(f"Export saved: {path}"),
+            "Exporting selected run…",
+        )
+
+    def update_controls(self, *_):
+        enabled = bool(self.project and not self.busy)
+        for w in (self.selection, self.kind, self.format):
+            w.setEnabled(enabled)
+        self.export.setEnabled(enabled and self.selection.currentData() is not None)

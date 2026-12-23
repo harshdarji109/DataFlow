@@ -1,0 +1,68 @@
+# DataFlow user guide (0.27.0)
+
+## Installation and first use
+On a Windows x64 PC, extract the distributed DataFlow folder and open
+DataFlow.exe. Keep the _internal folder beside the executable. No Python
+installation or database server is required for this distribution. It is an
+unsigned local application; obtain it from the project team and verify the
+source before running. Developers can use Setup-DataFlow.cmd and Run-DataFlow.cmd.
+
+## Standard workflow
+
+1. **Projects:** create a workspace in a writable folder, or register an existing
+   workspace by selecting its project.sqlite. Use a descriptive name. Archive
+   hides a project from active use; it does not delete data.
+2. **Import data:** browse for CSV, XLSX, flat JSON, scalar Parquet or a closed
+   SQLite snapshot; set encoding/delimiter/header or sheet/table as appropriate.
+   Preview, then save the source. A source is referenced, not copied: keep the
+   original path available. Do not edit source files between saving and running.
+3. **Data profile:** run a full scan; inspect missing, invalid, duplicate,
+   distinct and spelling-variant counts. Choose a column to view issue examples
+   and optionally set its expected type/date interpretation.
+4. **Pipelines:** select a saved source, add cleaning/validation/transformation
+   steps, adjust parameters and check the before/after sample. Sales and
+   attendance examples provide ready-made rules for the supplied sample files.
+   Save a new version; old versions remain reproducible.
+5. **Run:** execute a saved version. Watch progress and wait until completion.
+   Cancel cooperatively if required. In Run history select the run to inspect
+   accepted rows, exclusions, flags, step logs and per-column quality.
+6. **Dashboard:** choose a completed run, grouping, aggregation and optional
+   exact-value filter. Review totals and grouped values; the chart shows the
+   top ten groups, the grouped table contains all groups.
+7. **Reports & exports:** select the completed run and export clean or review
+   data to CSV/XLSX/Parquet, or an HTML quality report. Pick a new output path.
+   Never overwrite an imported source or project database. Prefer XLSX when
+   opening text fields in spreadsheet software.
+8. **Dataset joins:** select two saved sources and respective keys, choose a
+   join mode and compute. Blank keys do not match; ambiguous duplicate keys
+   are excluded and audited. Publish the joined data as a new source.
+9. **Visual graph:** arrange and connect processing rules; connections express
+   dependencies on a single working data set. Save the amended version.
+10. **Schedules:** select a saved version and start time; set repeat minutes or
+    0 for once. Keep DataFlow running and inspect the occurrence history.
+
+## Guided demo
+Import sales.csv from the supplied samples; load the Sales example, preview,
+save and execute. Six input rows yield four accepted and two excluded, ten units
+and 430,000 paise (INR 4,300). Export and reopen a snapshot. Import attendance.xlsx
+to show sheet selection, retained student IDs and exclusions for missing/invalid
+values. The result is five input, three accepted, two excluded.
+
+## Troubleshooting and recovery
+
+| Symptom | Action |
+|---|---|
+| Source changed or not found | Restore the original file or save its current version as a source and review the pipeline schema. |
+| Duplicate/unrecognized headers or invalid format | Correct a separate copy of the data and preview again. |
+| SQLite WAL/journal exists | Use a closed/checkpointed snapshot; do not import a live database. |
+| Another execution is active | Wait until the other run or application instance finishes. |
+| App stopped mid-run | Relaunch; interrupted attempts are failed, previous completed results remain. Inspect the error then rerun explicitly if appropriate. |
+| Export refused | Choose a fresh output path that is not an input or database. |
+| Schedule did not run | Keep the application open, the laptop awake, and check enabled status and due time. |
+| App will not launch from distribution | Extract the entire folder, not just DataFlow.exe. Developers can run the verification script. |
+
+Back up entire project folders when no runs are active. Include referenced input
+files separately. Do not delete the execution lock file or edit database tables
+manually. Move a workspace only when DataFlow is closed, then register it again.
+Data stays on the device. The application is intended for single-user desktop use;
+the engine is in-memory and does not guarantee unlimited dataset size.

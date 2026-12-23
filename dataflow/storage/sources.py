@@ -1,0 +1,131 @@
+"""Project-scoped source settings. Stage A databases are extended lazily and safely."""
+
+import json
+from dataclasses import dataclass
+from pathlib import Path
+from uuid import uuid4
+
+from dataflow.engine.readers import ReadOptions
+from dataflow.storage.metadata import PROJECT_APP_ID, ProjectError, _check_identity, _connect, _now
+
+
+@dataclass(frozen=True)
+class Source:
+    source_id: str
+    path: Path
+    options: ReadOptions
+    fingerprint: str
+    columns: tuple[str, ...]
+    overrides: dict
+
+    @property
+    def title(self):
+        section = self.options.sheet or self.options.table
+        return f"{self.path.name} / {section}" if section else self.path.name
+
+
+class SourceStore:
+    def __init__(self, project):
+        self.project = project
+
+    def _verify(self, db, *, write=False):
+        _check_identity(db, PROJECT_APP_ID)
+        row = db.execute("SELECT project_id, archived_at FROM projects").fetchone()
+        if row is None or row["project_id"] != self.project.project_id:
+            raise ProjectError("This workspace contains a different project.")
+        if write and row["archived_at"]:
+            raise ProjectError("Restore the project before changing source settings.")
+
+    @staticmethod
+    def _decode(row):
+        return Source(
+            row["source_id"],
+            Path(row["path"]),
+            ReadOptions(**json.loads(row["read_options"])),
+            row["fingerprint"],
+            tuple(json.loads(row["columns_json"])),
+            json.loads(row["overrides_json"]),
+        )
+
+    def list_sources(self):
+        with _connect(self.project.database_path, mode="ro") as db:
+            self._verify(db)
+            if not db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='sources'"
+            ).fetchone():
+                return []
+            rows = db.execute(
+                "SELECT * FROM sources WHERE project_id=? ORDER BY updated_at DESC, source_id",
+                (self.project.project_id,),
+            ).fetchall()
+        return [self._decode(row) for row in rows]
+
+    def save(self, path, options, digest, columns, *, source_id=None):
+        path = Path(path).resolve()
+        with _connect(self.project.database_path) as db:
+            self._verify(db, write=True)
+            db.execute("""CREATE TABLE IF NOT EXISTS sources (
+                source_id TEXT PRIMARY KEY,
+                project_id TEXT NOT NULL REFERENCES projects(project_id),
+                path TEXT NOT NULL, format TEXT NOT NULL, read_options TEXT NOT NULL,
+                fingerprint TEXT NOT NULL, columns_json TEXT NOT NULL,
+                overrides_json TEXT NOT NULL, updated_at TEXT NOT NULL
+            )""")
+            existing = (
+                db.execute(
+                    "SELECT * FROM sources WHERE source_id=? AND project_id=?",
+                    (source_id, self.project.project_id),
+                ).fetchone()
+                if source_id
+                else None
+            )
+            if source_id and existing is None:
+                raise ProjectError("This source is no longer registered.")
+            source_id = source_id or uuid4().hex
+            overrides = {}
+            if existing:
+                overrides = {
+                    key: value
+                    for key, value in json.loads(existing["overrides_json"]).items()
+                    if key in columns
+                }
+            db.execute(
+                """INSERT INTO sources VALUES (?,?,?,?,?,?,?,?,?)
+                ON CONFLICT(source_id) DO UPDATE SET path=excluded.path, format=excluded.format,
+                read_options=excluded.read_options, fingerprint=excluded.fingerprint,
+                columns_json=excluded.columns_json, overrides_json=excluded.overrides_json,
+                updated_at=excluded.updated_at""",
+                (
+                    source_id,
+                    self.project.project_id,
+                    str(path),
+                    path.suffix.lower()[1:],
+                    json.dumps(options.to_dict()),
+                    digest,
+                    json.dumps(columns),
+                    json.dumps(overrides),
+                    _now(),
+                ),
+            )
+        return next(source for source in self.list_sources() if source.source_id == source_id)
+
+    def save_overrides(self, source, overrides):
+        if set(overrides) - set(source.columns):
+            raise ProjectError("Type settings must refer to saved source columns.")
+        with _connect(self.project.database_path) as db:
+            self._verify(db, write=True)
+            cursor = db.execute(
+                """UPDATE sources SET overrides_json=?, updated_at=?
+                WHERE source_id=? AND project_id=? AND fingerprint=? AND json(json_set(read_options,'$.table',json_extract(read_options,'$.table')))=json(?) AND path=?""",
+                (
+                    json.dumps(overrides),
+                    _now(),
+                    source.source_id,
+                    self.project.project_id,
+                    source.fingerprint,
+                    json.dumps(source.options.to_dict()),
+                    str(source.path),
+                ),
+            )
+            if cursor.rowcount != 1:
+                raise ProjectError("Source settings changed. Reload the source first.")

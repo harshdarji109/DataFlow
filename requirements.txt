@@ -1,0 +1,14 @@
+# DataFlow Windows desktop development environment (Python 3.13, 64-bit)
+PySide6>=6.8
+pandas>=2.2.3
+numpy>=2.1
+duckdb>=1.2
+openpyxl>=3.1
+pyarrow>=18
+pyqtgraph>=0.13.7
+networkx>=3.4
+APScheduler>=3.11,<4
+pytest>=8.3
+pytest-qt>=4.4
+ruff>=0.9
+pyinstaller>=6.11

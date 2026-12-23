@@ -1,0 +1,41 @@
+{
+  "timestamp_utc": "2026-12-23T04:56:40.893042+00:00",
+  "python": "3.13.14",
+  "platform": "Windows-11-10.0.26300-SP0",
+  "workload": "Unique groups of six sample sales rows; exact duplicate and negative quantity per block",
+  "results": [
+    {
+      "input_rows": 600,
+      "accepted": 400,
+      "excluded": 200,
+      "revenue_paise": 43000000,
+      "read_seconds": 0.0237,
+      "engine_seconds": 0.0125,
+      "end_to_end_seconds": 0.4805,
+      "rows_per_second": 1248.6,
+      "verified": true
+    },
+    {
+      "input_rows": 6000,
+      "accepted": 4000,
+      "excluded": 2000,
+      "revenue_paise": 430000000,
+      "read_seconds": 0.0343,
+      "engine_seconds": 0.1282,
+      "end_to_end_seconds": 1.4762,
+      "rows_per_second": 4064.5,
+      "verified": true
+    },
+    {
+      "input_rows": 30000,
+      "accepted": 20000,
+      "excluded": 10000,
+      "revenue_paise": 2150000000,
+      "read_seconds": 0.0794,
+      "engine_seconds": 0.4556,
+      "end_to_end_seconds": 6.2732,
+      "rows_per_second": 4782.3,
+      "verified": true
+    }
+  ]
+}

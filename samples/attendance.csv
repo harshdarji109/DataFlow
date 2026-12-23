@@ -1,0 +1,6 @@
+Student ID,Date,Status
+001,2026-12-01,Present
+002,2026-12-01,Absent
+001,2026-12-02,present
+002,2026-12-02,
+003,invalid,Present
