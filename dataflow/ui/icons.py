@@ -53,15 +53,27 @@ def icon(name, color, size=20):
         line((6, 12), (10, 12))
         circle(16, 15, 4)
         line((19, 18), (22, 21))
-    elif name in ("pipelines", "joins"):
+    elif name == "pipelines":
         rect(3, 3, 6, 6)
         rect(15, 3, 6, 6)
         rect(9, 15, 6, 6)
         line((9, 6), (15, 6))
         line((18, 9), (18, 12), (12, 12), (12, 15))
-    elif name in ("history", "schedules"):
+    elif name == "joins":
+        circle(5, 6, 2)
+        circle(5, 18, 2)
+        circle(19, 12, 2)
+        line((7, 6), (10, 6), (14, 12), (17, 12))
+        line((7, 18), (10, 18), (14, 12))
+    elif name == "history":
         circle(12, 12, 9)
         line((12, 7), (12, 12), (16, 14.5))
+    elif name == "schedules":
+        rect(3, 5, 18, 16, 2)
+        line((3, 10), (21, 10))
+        line((8, 3), (8, 7))
+        line((16, 3), (16, 7))
+        line((8, 15), (12, 15))
     elif name == "dashboard":
         line((3, 3), (3, 21), (21, 21))
         rect(6, 12, 3, 6, 0.7)
