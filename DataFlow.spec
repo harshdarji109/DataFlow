@@ -8,6 +8,7 @@ a = Analysis(
     pathex=[str(root)],
     binaries=[],
     datas=[(str(root / "dataflow" / "ui" / "styles.qss"), "dataflow/ui"),
+           (str(root / "dataflow" / "ui" / "controls"), "dataflow/ui/controls"),
            (str(root / "samples"), "samples")],
     hiddenimports=["duckdb", "_duckdb", "openpyxl", "networkx", "PySide6.QtPrintSupport"],
     hookspath=[],

@@ -2,4 +2,7 @@
 
 from pathlib import Path
 
-STYLESHEET = Path(__file__).with_name("styles.qss").read_text(encoding="utf-8")
+_DIRECTORY = Path(__file__).resolve().parent
+STYLESHEET = (_DIRECTORY / "styles.qss").read_text(encoding="utf-8").replace(
+    "@controls@", (_DIRECTORY / "controls").as_posix()
+)
