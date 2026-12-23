@@ -33,6 +33,11 @@ class PipelinePage(DataPage):
         layout = QVBoxLayout(settings)
         layout.setContentsMargins(16, 16, 16, 16)
         layout.setSpacing(8)
+        settings_header = QHBoxLayout()
+        settings_header.addWidget(label("Pipeline setup", "sectionHeading"), 1)
+        self.new = _button("New pipeline", "newPipeline", self._new)
+        settings_header.addWidget(self.new)
+        layout.addLayout(settings_header)
         self.saved = QComboBox()
         self.saved.setObjectName("savedPipelines")
         self.name = QLineEdit()
@@ -43,17 +48,15 @@ class PipelinePage(DataPage):
         layout.addLayout(fields(
             ("Saved version", self.saved), ("Name", self.name), ("Saved source", self.source)
         ))
-        row = QHBoxLayout()
-        self.new = _button("New pipeline", "newPipeline", self._new)
+        footer = QHBoxLayout()
         self.template = QComboBox()
+        self.template.setAccessibleName("Example pipeline")
         self.template.addItems(["Sales example", "Attendance example"])
         self.load_template = _button("Load example", "loadTemplate", self._template)
-        row.addWidget(self.new)
-        row.addStretch()
+        footer.addWidget(self.notice, 1)
         for widget in (self.template, self.load_template):
-            row.addWidget(widget)
-        layout.addLayout(row)
-        layout.addWidget(self.notice)
+            footer.addWidget(widget)
+        layout.addLayout(footer)
         self.content.addWidget(settings)
         body = card()
         bl = QVBoxLayout(body)
@@ -65,33 +68,33 @@ class PipelinePage(DataPage):
         graph_row.addWidget(self.graph_button)
         graph_row.addWidget(self.linear_button)
         bl.addLayout(graph_row)
-        self.table = data_table("pipelineSteps", 235)
-        bl.addWidget(self.table)
         self.buttons = []
         row = QHBoxLayout()
         for text, name, callback in [
-            ("Add", "addStep", self._add),
+            ("Add step", "addStep", self._add),
             ("Edit", "editStep", self._edit),
             ("Enable / disable", "toggleStep", self._toggle),
-            ("Up", "moveUp", lambda: self._move(-1)),
-            ("Down", "moveDown", lambda: self._move(1)),
-            ("Remove", "removeStep", self._remove),
+            ("Move up", "moveUp", lambda: self._move(-1)),
+            ("Move down", "moveDown", lambda: self._move(1)),
+            ("Remove step", "removeStep", self._remove),
         ]:
             button = _button(text, name, callback)
             row.addWidget(button)
             self.buttons.append(button)
         row.addStretch()
         bl.addLayout(row)
+        self.table = data_table("pipelineSteps", 220)
+        bl.addWidget(self.table)
         self.schema = label("", "cardText", True)
         bl.addWidget(self.schema)
         row = QHBoxLayout()
         self.save = _button("Save new version", "savePipeline", self._save, primary=True)
         self.run = _button("Run saved version", "runPipeline", self._run)
         self.preview = _button("Preview sample", "previewPipeline", self._preview)
-        row.addWidget(self.save)
-        row.addWidget(self.run)
         row.addWidget(self.preview)
         row.addStretch()
+        row.addWidget(self.run)
+        row.addWidget(self.save)
         bl.addLayout(row)
         self.content.addWidget(body)
         comparison = card()
