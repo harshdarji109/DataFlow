@@ -8,18 +8,9 @@ call "%~dp0Verify-DataFlow-Native.cmd" <nul >> "%LOG%" 2>&1
 if errorlevel 1 goto failed
 call "%~dp0Benchmark-DataFlow.cmd" <nul >> "%LOG%" 2>&1
 if errorlevel 1 goto failed
-set "REPORT=%~dp0dist\standalone-check.json"
-if exist "%REPORT%" del "%REPORT%"
-set "PYTHONPATH="
-set "PYTHONHOME="
-set "PATH=%SystemRoot%\System32;%SystemRoot%"
-pushd "%~dp0dist\DataFlow"
-start "" /wait "%CD%\DataFlow.exe" --release-test --verification-report "%REPORT%"
-set "RESULT=%ERRORLEVEL%"
-popd
-if not "%RESULT%"=="0" goto failed
-if not exist "%REPORT%" goto failed
-type "%REPORT%" >> "%LOG%"
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File "%~dp0build-release.ps1" >> "%LOG%" 2>&1
+if errorlevel 1 goto failed
+type "%~dp0dist\release-check.json" >> "%LOG%"
 echo Stage F verification passed. >> "%LOG%"
 echo Stage F verification passed. See stage-f-verification.log.
 pause

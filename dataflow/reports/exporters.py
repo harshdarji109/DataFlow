@@ -56,7 +56,7 @@ def _protect(store, run, destination):
         import json
 
         for (source_json,) in db.execute("SELECT source_json FROM runs").fetchall():
-            if Path(json.loads(source_json)["path"]).resolve() == target:
+            if (store.project.workspace / json.loads(source_json)["path"]).resolve() == target:
                 raise ProjectError("Export cannot replace an original input file.")
     from dataflow.storage.sources import SourceStore
 

@@ -22,13 +22,17 @@ source before running. Developers can use Setup-DataFlow.cmd and Run-DataFlow.cm
 4. **Pipelines:** select a saved source, add cleaning/validation/transformation
    steps, adjust parameters and check the before/after sample. Sales and
    attendance examples provide ready-made rules for the supplied sample files.
-   Save a new version; old versions remain reproducible.
+   Saving a new version pins the source path, contents fingerprint and import
+   settings. Keep the original file available to rerun that version. Select
+   **Use the latest saved source on each run** for workflows that should use
+   updates saved in **Import data**. This also applies to scheduled runs.
+   Versions saved before source pinning continue to use the latest saved source.
 5. **Run:** execute a saved version. Watch progress and wait until completion.
    Cancel cooperatively if required. In Run history select the run to inspect
    accepted rows, exclusions, flags, step logs and per-column quality.
 6. **Dashboard:** choose a completed run, grouping, aggregation and optional
    exact-value filter. Review totals and grouped values; the chart shows the
-   top ten groups, the grouped table contains all groups.
+   top ten groups. The grouped table shows 100 groups per page.
 7. **Reports & exports:** select the completed run and export clean or review
    data to CSV/XLSX/Parquet, or an HTML quality report. Pick a new output path.
    Never overwrite an imported source or project database. Prefer XLSX when
@@ -61,8 +65,13 @@ values. The result is five input, three accepted, two excluded.
 | Schedule did not run | Keep the application open, the laptop awake, and check enabled status and due time. |
 | App will not launch from distribution | Extract the entire folder, not just DataFlow.exe. Developers can run the verification script. |
 
-Back up entire project folders when no runs are active. Include referenced input
-files separately. Do not delete the execution lock file or edit database tables
-manually. Move a workspace only when DataFlow is closed, then register it again.
+Back up entire project folders when no runs are active. Inputs stored inside
+the workspace move with it. Include external inputs separately. To relink a
+moved external file, select the saved source in **Import data**, browse to its
+new location, preview it, and save it. Pinned versions can use the new location
+if the contents and import settings match. Do not delete the execution lock
+file or edit database tables manually. Move a workspace only when DataFlow is
+closed, then register it again. For older workspaces with absolute paths,
+reopen the moved folder in its original catalog to update those paths.
 Data stays on the device. The application is intended for single-user desktop use;
 the engine is in-memory and does not guarantee unlimited dataset size.

@@ -22,9 +22,10 @@ def execute_locked(project, version_id, *, is_cancelled=None, on_step=None, on_s
     )
     if version is None:
         raise ProjectError("Save the pipeline version before running it.")
-    source = next(
+    registered = next(
         (s for s in SourceStore(project).list_sources() if s.source_id == version.source_id), None
     )
+    source = version.input_source(registered)
     if source is None:
         raise ProjectError("The saved pipeline source is unavailable.")
     store = AnalyticsStore(project)

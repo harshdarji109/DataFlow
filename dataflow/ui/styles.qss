@@ -60,6 +60,13 @@ QLineEdit, QTextEdit, QPlainTextEdit, QComboBox, QSpinBox, QDateTimeEdit {
     padding: 6px 10px; min-height: 20px;
     selection-background-color: #d3ebe4; selection-color: #143e37;
 }
+QListWidget {
+    color: #203437; background: #ffffff;
+    border: 1px solid #c6d5d2; border-radius: 7px;
+    selection-background-color: #d3ebe4; selection-color: #143e37;
+}
+QListWidget::item { padding: 4px 8px; }
+QListWidget::item:selected { background: #d3ebe4; color: #143e37; }
 QComboBox, QDateTimeEdit, QSpinBox { padding-right: 32px; }
 QComboBox:hover, QDateTimeEdit:hover, QSpinBox:hover { border-color: #8aa9a3; }
 QComboBox::drop-down, QDateTimeEdit::drop-down {

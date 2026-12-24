@@ -9,6 +9,10 @@ from dataflow.engine.readers import ReadOptions
 from dataflow.storage.metadata import PROJECT_APP_ID, ProjectError, _check_identity, _connect, _now
 
 
+def stored_source_path(workspace, path):
+    return str(path.relative_to(workspace) if path.is_relative_to(workspace) else path)
+
+
 @dataclass(frozen=True)
 class Source:
     source_id: str
@@ -36,11 +40,10 @@ class SourceStore:
         if write and row["archived_at"]:
             raise ProjectError("Restore the project before changing source settings.")
 
-    @staticmethod
-    def _decode(row):
+    def _decode(self, row):
         return Source(
             row["source_id"],
-            Path(row["path"]),
+            self.project.workspace / row["path"],
             ReadOptions(**json.loads(row["read_options"])),
             row["fingerprint"],
             tuple(json.loads(row["columns_json"])),
@@ -98,7 +101,7 @@ class SourceStore:
                 (
                     source_id,
                     self.project.project_id,
-                    str(path),
+                    stored_source_path(self.project.workspace, path),
                     path.suffix.lower()[1:],
                     json.dumps(options.to_dict()),
                     digest,
@@ -116,7 +119,7 @@ class SourceStore:
             self._verify(db, write=True)
             cursor = db.execute(
                 """UPDATE sources SET overrides_json=?, updated_at=?
-                WHERE source_id=? AND project_id=? AND fingerprint=? AND json(json_set(read_options,'$.table',json_extract(read_options,'$.table')))=json(?) AND path=?""",
+                WHERE source_id=? AND project_id=? AND fingerprint=? AND json(json_set(read_options,'$.table',json_extract(read_options,'$.table')))=json(?) AND path IN (?,?)""",
                 (
                     json.dumps(overrides),
                     _now(),
@@ -125,6 +128,7 @@ class SourceStore:
                     source.fingerprint,
                     json.dumps(source.options.to_dict()),
                     str(source.path),
+                    stored_source_path(self.project.workspace, source.path),
                 ),
             )
             if cursor.rowcount != 1:

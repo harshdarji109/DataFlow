@@ -13,6 +13,7 @@ from dataflow.engine.dataset import load_dataset
 from dataflow.engine.demo import sales_steps
 from dataflow.engine.readers import ReaderError, ReadOptions, fingerprint, preview_dataset
 from dataflow.engine.runner import execute
+from dataflow.engine.scheduler import execute_due
 from dataflow.release_check import release_check
 from dataflow.storage.analytics import AnalyticsStore
 from dataflow.storage.metadata import ProjectStore
@@ -20,6 +21,7 @@ from dataflow.storage.pipelines import PipelineStore
 from dataflow.storage.recovery import ProjectBusy, execution_lease, recover_project
 from dataflow.storage.schedules import ScheduleStore
 from dataflow.storage.sources import SourceStore
+from dataflow.ui.main_window import MainWindow
 
 
 @pytest.fixture
@@ -80,6 +82,83 @@ def test_active_lease_prevents_recovery(prepared):
         with pytest.raises(ProjectBusy):
             execute(project, version.version_id)
     assert AnalyticsStore(project).list_runs() == []
+
+
+def test_pipeline_source_revision_and_latest_saved_schedule(prepared):
+    _, project, source, pinned = prepared
+    pipelines = PipelineStore(project)
+    latest = pipelines.save("Recurring sales", source.source_id, sales_steps(), follow_source=True)
+    assert pinned.source_revision == source
+    assert latest.source_revision is None
+
+    replacement = source.path.with_name("replacement.csv")
+    original_bytes = source.path.read_bytes()
+    original = source.path.read_text(encoding="utf-8-sig")
+    replacement.write_text(original.replace(",500", ",700").replace(",", ";"), encoding="utf-8")
+    options = ReadOptions(delimiter=";")
+    SourceStore(project).save(
+        replacement, options, fingerprint(replacement), source.columns, source_id=source.source_id
+    )
+    assert next(v for v in pipelines.list_versions() if v.version_id == pinned.version_id) == pinned
+
+    first = execute(project, pinned.version_id)
+    assert first.status == "completed" and first.accepted == 4
+    source.path.write_text(original + "\n", encoding="utf-8")
+    changed = execute(project, pinned.version_id)
+    assert changed.status == "failed" and "Source changed" in changed.error
+    assert AnalyticsStore(project).get(first.run_id).status == "completed"
+
+    now = datetime.now(UTC)
+    ScheduleStore(project).save(latest.version_id, now)
+    status, run_id, error = execute_due(project, now)
+    assert status == "completed", error
+    results = AnalyticsStore(project)
+    assert results.get(run_id).source == replacement.name
+    assert sum(row[-1] for row in results.clean(run_id)) == 530000
+
+    moved = source.path.with_name("relinked.csv")
+    moved.write_bytes(original_bytes)
+    source.path.unlink()
+    assert fingerprint(moved) == source.fingerprint
+    SourceStore(project).save(
+        moved, source.options, source.fingerprint, source.columns, source_id=source.source_id
+    )
+    relinked = execute(project, pinned.version_id)
+    assert relinked.status == "completed", relinked.error
+
+
+def test_managed_source_and_pin_follow_workspace_into_another_catalog(prepared, tmp_path):
+    _, project, source, _ = prepared
+    managed = project.workspace / "managed.csv"
+    managed.write_bytes(source.path.read_bytes())
+    saved = SourceStore(project).save(
+        managed, source.options, source.fingerprint, source.columns, source_id=source.source_id
+    )
+    version = PipelineStore(project).save("Portable sales", saved.source_id, sales_steps())
+    relocated = tmp_path / "relocated"
+    project.workspace.rename(relocated)
+    catalog = ProjectStore(tmp_path / "new-catalog.sqlite")
+    reopened = catalog.register_existing(relocated / "project.sqlite")
+    assert SourceStore(reopened).list_sources()[0].path == relocated / managed.name
+    run = execute(reopened, version.version_id)
+    assert run.status == "completed", run.error
+    assert run.accepted == 4
+
+
+def test_try_sample_project_opens_completed_sales_run(qtbot, tmp_path):
+    catalog = ProjectStore(tmp_path / "catalog.sqlite")
+    window = MainWindow(catalog, tmp_path / "projects")
+    qtbot.addWidget(window)
+    window.show()
+    window._pages["overview"].sample.click()
+    assert window.current_page == "history"
+    history = window._pages["history"]
+    qtbot.waitUntil(lambda: not history.busy, timeout=20000)
+    assert history.clean_table.rowCount() == 4
+    assert history.review_table.rowCount() == 2
+    project = catalog.active_project()
+    assert project.name == "Sample sales"
+    assert SourceStore(project).list_sources()[0].path.parent == project.workspace
 
 
 def test_schedule_reconciliation(prepared):

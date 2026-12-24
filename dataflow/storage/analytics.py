@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from dataflow.engine.rules.common import missing
 from dataflow.storage.metadata import ProjectError, _connect, _now
-from dataflow.storage.sources import SourceStore
+from dataflow.storage.sources import SourceStore, stored_source_path
 
 
 def _json(value):
@@ -134,7 +134,10 @@ class AnalyticsStore:
                     _now(),
                     source.title,
                     _json({**asdict(version), "steps": [s.to_dict() for s in version.steps]}),
-                    _json({**asdict(source), "path": str(source.path)}),
+                    _json({
+                        **asdict(source),
+                        "path": stored_source_path(self.project.workspace, source.path),
+                    }),
                 ],
             )
         return run_id
@@ -371,6 +374,47 @@ class AnalyticsStore:
                 self.clean_query(run) + (" LIMIT ?" if limit is not None else ""),
                 [limit] if limit is not None else [],
             ).fetchall()
+
+    def distinct_values(self, run, column):
+        index = run.columns.index(column)
+        with self.connect() as db:
+            rows = db.execute(
+                f"SELECT DISTINCT c{index} FROM {_table(run.run_id)} "
+                f"ORDER BY CAST(c{index} AS VARCHAR) NULLS FIRST"
+            ).fetchall()
+        return [row[0] for row in rows]
+
+    def summarize(self, run, *, group, measure, operation, filter_column, filter_value):
+        from dataflow.engine.analysis import summarize
+
+        table = _table(run.run_id)
+        clause, params = "", []
+        if filter_column is not None:
+            clause = f" WHERE c{run.columns.index(filter_column)} IS NOT DISTINCT FROM ?"
+            params = [filter_value]
+        group_sql = f"c{run.columns.index(group)}" if group is not None else None
+        with self.connect() as db:
+            if operation == "count":
+                if group_sql is None:
+                    count = db.execute(f"SELECT count(*) FROM {table}{clause}", params).fetchone()[0]
+                    return count, 0, count, [("All rows", count)] if count else []
+                groups = db.execute(
+                    f"SELECT {group_sql},count(*) AS n FROM {table}{clause} "
+                    f"GROUP BY {group_sql} ORDER BY n DESC,min(source_row)", params
+                ).fetchall()
+                count = sum(value for _, value in groups)
+                return count, 0, count, groups
+            if measure is None:
+                raise ProjectError("Select a numeric measure.")
+            columns = tuple(dict.fromkeys(c for c in (group, measure) if c is not None))
+            select = ",".join(f"c{run.columns.index(c)}" for c in columns)
+            cursor = db.execute(f"SELECT {select} FROM {table}{clause} ORDER BY source_row", params)
+
+            def rows():
+                while batch := cursor.fetchmany(4096):
+                    yield from batch
+
+            return summarize(columns, rows(), group=group, measure=measure, operation=operation)
 
     def review_rows(self, run, *, status=None, limit=100, offset=0):
         """Page through a completed snapshot with one outcome per input row."""

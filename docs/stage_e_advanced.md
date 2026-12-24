@@ -63,9 +63,7 @@ UTC, displayed in local time. A unique occurrence claim prevents firing the same
 due time twice. An overdue repeating schedule coalesces missed intervals into
 one run, preserving the interval cadence. One-time schedules disable after
 claim. The application must be running; there is no Windows service or execution
-while the laptop sleeps/shuts down. Scheduling uses the Qt timer rather than a
-second independent scheduler thread/daemon; the existing APScheduler dependency
-remains installed but is not required for this implementation.
+while the laptop sleeps or shuts down. A Qt timer checks for due schedules.
 
 ## Boundaries and verification
 

@@ -21,7 +21,7 @@ def _section(layout, title=None, *, padding=20):
 
 
 class OverviewPage(Page):
-    def __init__(self, navigate, open_source, open_pipeline):
+    def __init__(self, navigate, open_source, open_pipeline, try_sample):
         super().__init__(PAGES["overview"], show_heading=False)
         self.setObjectName("overviewPage")
         self.navigate = navigate
@@ -38,8 +38,10 @@ class OverviewPage(Page):
         title.addWidget(self.subtitle)
         header.addLayout(title, 1)
         self.projects = action("Open projects", "openProjectsButton", "projects", navigate, True)
+        self.sample = action("Try sample project", "trySampleProject", None, try_sample, True)
         self.review = action("Review excluded rows", "reviewExcludedRows", None, self._review, True)
         header.addWidget(self.projects)
+        header.addWidget(self.sample)
         header.addWidget(self.review)
         self.content.addLayout(header)
 
@@ -147,6 +149,7 @@ class OverviewPage(Page):
         )
         self.subtitle.setToolTip(str(project.workspace) if project else "")
         self.projects.setVisible(project is None)
+        self.sample.setVisible(project is None)
         self.review.setVisible(self.run is not None)
         self.run_action.setVisible(self.run is not None)
         self.results.setVisible(self.run is not None)

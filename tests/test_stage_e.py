@@ -223,7 +223,7 @@ def test_existing_workspace_schema_compatibility(workspace):
     _, project, (source, _) = workspace
     pipeline = PipelineStore(project).save("Legacy", source.source_id, sales_steps())
     # Simulate the exact prior schema: saved sources lack the table key and
-    # pipeline versions have no layout column.
+    # pipeline versions have no layout or source revision column.
     with sqlite3.connect(project.database_path) as db:
         options = source.options.to_dict()
         del options["table"]
@@ -232,9 +232,11 @@ def test_existing_workspace_schema_compatibility(workspace):
             (json.dumps(options), source.source_id),
         )
         db.execute("ALTER TABLE pipeline_versions DROP COLUMN layout_json")
+        db.execute("ALTER TABLE pipeline_versions DROP COLUMN source_revision_json")
     saved = next(s for s in SourceStore(project).list_sources() if s.source_id == source.source_id)
     SourceStore(project).save_overrides(saved, {"Quantity": {"type": "integer", "date_format": ""}})
-    assert not PipelineStore(project).list_versions()[0].positions
+    legacy = PipelineStore(project).list_versions()[0]
+    assert not legacy.positions and legacy.source_revision is None
     second = PipelineStore(project).save(
         "Legacy",
         source.source_id,

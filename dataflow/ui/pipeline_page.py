@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 
-from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLineEdit, QVBoxLayout
+from PySide6.QtWidgets import QCheckBox, QComboBox, QHBoxLayout, QLineEdit, QVBoxLayout
 
 from dataflow.engine.dataset import Dataset
 from dataflow.engine.demo import attendance_steps, sales_steps
@@ -48,6 +48,12 @@ class PipelinePage(DataPage):
         layout.addLayout(fields(
             ("Saved version", self.saved), ("Name", self.name), ("Saved source", self.source)
         ))
+        self.follow_source = QCheckBox("Use the latest saved source on each run")
+        self.follow_source.setObjectName("followSavedSource")
+        self.follow_source.setToolTip(
+            "Applies to manual and scheduled runs. Save updated input in Import data before running."
+        )
+        layout.addWidget(self.follow_source)
         footer = QHBoxLayout()
         self.template = QComboBox()
         self.template.setAccessibleName("Example pipeline")
@@ -122,6 +128,7 @@ class PipelinePage(DataPage):
         self.saved.currentIndexChanged.connect(self._load_version)
         self.source.currentIndexChanged.connect(self._changed)
         self.name.textChanged.connect(self._changed)
+        self.follow_source.toggled.connect(self._changed)
         self.table.itemSelectionChanged.connect(self.update_controls)
         self.set_project(None)
 
@@ -138,6 +145,7 @@ class PipelinePage(DataPage):
         self.dirty = False
         self.loading = True
         self.name.clear()
+        self.follow_source.setChecked(False)
         self.loading = False
         self.refresh_sources()
         self._render()
@@ -175,6 +183,7 @@ class PipelinePage(DataPage):
         self.graph_mode = False
         self.positions = {}
         self.name.clear()
+        self.follow_source.setChecked(False)
         self.saved.setCurrentIndex(0)
         self.loading = False
         self.dirty = True
@@ -193,13 +202,17 @@ class PipelinePage(DataPage):
         self.graph_mode = True
         self.positions = dict(v.positions)
         self.name.setText(v.name)
+        self.follow_source.setChecked(v.source_revision is None)
         self.source.setCurrentIndex(max(0, self.source.findData(v.source_id)))
         self.loading = False
         self.dirty = False
         self._render()
 
     def _source(self):
-        return next((s for s in self.sources if s.source_id == self.source.currentData()), None)
+        registered = next(
+            (s for s in self.sources if s.source_id == self.source.currentData()), None
+        )
+        return self.version.input_source(registered) if self.version and not self.dirty else registered
 
     def _ordered(self):
         if self.graph_mode:
@@ -342,6 +355,7 @@ class PipelinePage(DataPage):
                 self._ordered(),
                 pipeline_id=self.version.pipeline_id if self.version else None,
                 positions=self.positions,
+                follow_source=self.follow_source.isChecked(),
             )
             self.dirty = False
             self.refresh_sources()
@@ -369,7 +383,10 @@ class PipelinePage(DataPage):
 
         def work():
             if fingerprint(source.path) != source.fingerprint:
-                raise ReaderError("Source changed; preview and save it again in Import data.")
+                raise ReaderError(
+                    "Source changed. Restore the expected file, or save the updated source "
+                    "and create a new pipeline version."
+                )
             sample = preview_dataset(source.path, source.options)
             if fingerprint(source.path) != source.fingerprint or sample.columns != source.columns:
                 raise ReaderError("Source changed during preview.")
@@ -389,7 +406,7 @@ class PipelinePage(DataPage):
     def update_controls(self):
         enabled = bool(self.project and not self.busy)
         available = enabled and self._source() is not None
-        for widget in (self.saved, self.name, self.source, self.new, self.template):
+        for widget in (self.saved, self.name, self.source, self.follow_source, self.new, self.template):
             widget.setEnabled(enabled)
         self.load_template.setEnabled(available)
         self.buttons[0].setEnabled(available)

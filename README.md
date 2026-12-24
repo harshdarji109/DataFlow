@@ -2,6 +2,18 @@
 
 Automated Data Engineering & Analytics Platform for Windows.
 
+## Try DataFlow
+
+Open the [Windows build workflow](https://github.com/harshdarji109/DataFlow/actions/workflows/windows.yml)
+and download **DataFlow-Windows-x64** from a successful run’s artifacts. Extract
+the artifact and then `DataFlow-Windows-x64.zip`. Open `DataFlow.exe` inside the
+extracted DataFlow folder. The packaged app runs without a Python installation.
+
+On the Overview page, choose **Try sample project**. DataFlow creates a local
+sales workspace and opens Run history. Expect six input rows, four accepted
+and two excluded. Open the dashboard to explore the results or review the
+excluded rows to see why each was removed.
+
 ## Development status
 
 Stage F, Phase 27: release candidate 0.27.0. Stage A project management,
@@ -49,8 +61,8 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\setup.ps1
 ```
 
 The script creates or reuses .venv, installs requirements, checks the environment,
-runs a headless Qt launch check, runs tests and Ruff, and records installed versions
-in requirements-lock.txt. The execution policy option applies only to the child
+runs a headless Qt launch check, and runs tests and Ruff. It installs the pinned
+versions in requirements-lock.txt. The execution policy option applies only to the child
 PowerShell process. It does not change system policy. Inspect setup.ps1 before running.
 If necessary, pass -PythonPath followed by the full path to Python 3.13.
 
@@ -194,12 +206,12 @@ for details and boundaries. No new dependency installation is required.
 
 ## Stage F: release, verification and academic documentation
 
-- Start the packaged application at `dist\DataFlow\DataFlow.exe` after building.
+- Extract `dist\DataFlow-Windows-x64.zip` and open `DataFlow\DataFlow.exe`.
   Copy the **entire** DataFlow folder, including `_internal`, to another Windows
   x64 PC; Python, VS Code and separate database servers are not needed there.
 - To rebuild locally, double-click `Build-DataFlow.cmd` with the development
-  environment already installed. The standalone acceptance check verifies sales,
-  attendance, exports, joins, scheduling and an isolated Qt launch. See
+  environment already installed. The build extracts the ZIP to a temporary folder
+  and verifies sales, attendance, exports, joins, scheduling and an isolated Qt launch. See
   `build-release.log` and `dist/release-check.json`.
 - Run `Benchmark-DataFlow.cmd` to measure 600, 6,000 and 30,000 generated rows
   in temporary projects. Results are written to `benchmarks/results.json`.

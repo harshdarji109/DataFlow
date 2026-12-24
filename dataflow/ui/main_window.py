@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMainWindow,
+    QMessageBox,
     QProgressBar,
     QPushButton,
     QScrollArea,
@@ -18,7 +19,11 @@ from PySide6.QtWidgets import (
 )
 
 from dataflow import __version__
+from dataflow.engine.demo import resource_samples, sales_steps
+from dataflow.engine.readers import ReadOptions, fingerprint, preview_dataset
 from dataflow.storage.metadata import ProjectStore
+from dataflow.storage.pipelines import PipelineStore
+from dataflow.storage.sources import SourceStore
 from dataflow.ui.dashboard import DashboardPage
 from dataflow.ui.icons import icon
 from dataflow.ui.import_page import ImportPage
@@ -190,7 +195,9 @@ class MainWindow(QMainWindow):
         self.stack.setObjectName("pageStack")
         for key, page in PAGES.items():
             if key == "overview":
-                content = OverviewPage(self.navigate, self.open_source_profile, self.open_pipeline)
+                content = OverviewPage(
+                    self.navigate, self.open_source_profile, self.open_pipeline, self.try_sample
+                )
             elif key == "projects":
                 content = ProjectsPage(
                     self.store, self.default_workspace, self.navigate, self.set_active_project
@@ -316,6 +323,26 @@ class MainWindow(QMainWindow):
             index = page.saved.findData(version_id)
             if index >= 0:
                 page.saved.setCurrentIndex(index)
+
+    def try_sample(self, _=None):
+        if self.active_project or any(self._pages[key].busy for key in DATA_PAGES):
+            return
+        try:
+            sample = (resource_samples() / "sales.csv").read_bytes()
+            project = self.store.create_project("Sample sales", "", self.default_workspace)
+            path = project.workspace / "sample-sales.csv"
+            with path.open("xb") as stream:
+                stream.write(sample)
+            options = ReadOptions()
+            source = SourceStore(project).save(
+                path, options, fingerprint(path), preview_dataset(path, options).columns
+            )
+            version = PipelineStore(project).save("Sales cleanup", source.source_id, sales_steps())
+        except (OSError, ValueError, RuntimeError) as exc:
+            self.navigate("overview")
+            QMessageBox.warning(self, "Could not create the sample project", str(exc))
+            return
+        self.start_pipeline(version.version_id)
 
     def start_pipeline(self, version_id):
         if self._pages["schedules"].busy:

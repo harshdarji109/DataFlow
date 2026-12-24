@@ -1,0 +1,55 @@
+name: Windows checks and release archive
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+          architecture: x64
+          cache: pip
+          cache-dependency-path: requirements-lock.txt
+      - name: Install pinned dependencies
+        run: |
+          python -m pip install -r requirements-lock.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pip check
+      - name: Check launch
+        run: python main.py --smoke-test
+      - name: Run tests
+        run: python -m pytest -q
+      - name: Run Ruff
+        run: python -m ruff check .
+      - name: Build and check the extracted ZIP
+        run: ./build-release.ps1 -Python python
+      - uses: actions/upload-artifact@v7
+        with:
+          name: DataFlow-Windows-x64
+          path: |
+            dist/DataFlow-Windows-x64.zip
+            dist/release-check.json
+          if-no-files-found: error
+
+  verify-download:
+    needs: windows
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          name: DataFlow-Windows-x64
+          path: downloaded
+      - name: Verify the downloaded ZIP on a separate runner
+        run: ./build-release.ps1 -VerifyArchive downloaded/DataFlow-Windows-x64.zip

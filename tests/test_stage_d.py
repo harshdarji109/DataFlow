@@ -234,6 +234,7 @@ def test_desktop_end_to_end(qtbot, workspace, tmp_path):
     dash.operation.setCurrentText("sum")
     dash.measure.setCurrentText("Revenue paise")
     qtbot.mouseClick(dash.apply, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: not dash.busy, timeout=10000)
     assert dash.metrics[1].text() == "430000" and dash.table.rowCount() == 3
     window.navigate("reports")
     report = window._pages["reports"]
@@ -246,3 +247,19 @@ def test_desktop_end_to_end(qtbot, workspace, tmp_path):
     reopened.show()
     reopened.navigate("history")
     assert reopened._pages["history"].clean_table.rowCount() == 4
+
+def test_column_picker_uses_readable_theme(qtbot):
+    from PySide6.QtGui import QPalette
+
+    from dataflow.ui.theme import STYLESHEET
+
+    dialog = StepDialog(["Order ID", "Quantity"])
+    qtbot.addWidget(dialog)
+    dialog.setStyleSheet(STYLESHEET)
+    dialog.show()
+    picker = dialog.widgets["columns"][1]
+    palette = picker.palette()
+    assert palette.color(QPalette.ColorRole.Base).name() == "#ffffff"
+    assert palette.color(QPalette.ColorRole.Text).name() == "#203437"
+    assert palette.color(QPalette.ColorRole.Highlight).name() == "#d3ebe4"
+    assert palette.color(QPalette.ColorRole.HighlightedText).name() == "#143e37"

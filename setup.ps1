@@ -91,9 +91,7 @@ else {
 }
 
 if (-not $VerifyOnly) {
-    & $venvPython -m pip install --upgrade pip
-    if ($LASTEXITCODE -ne 0) { throw "pip upgrade failed." }
-    & $venvPython -m pip install -r requirements.txt
+    & $venvPython -m pip install -r requirements-lock.txt
     if ($LASTEXITCODE -ne 0) { throw "Dependency installation failed." }
 }
 & $venvPython -m pip check
@@ -113,8 +111,6 @@ finally {
 }
 & $venvPython -m ruff check .
 if ($LASTEXITCODE -ne 0) { throw "Ruff checks failed." }
-& $venvPython -m pip freeze | Set-Content -Encoding ascii -LiteralPath requirements-lock.txt
-if ($LASTEXITCODE -ne 0) { throw "Could not capture the tested dependencies." }
 
 Write-Host "DataFlow automated checks passed."
 Write-Host 'Launch: .\.venv\Scripts\python.exe main.py'

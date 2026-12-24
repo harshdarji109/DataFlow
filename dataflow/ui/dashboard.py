@@ -6,9 +6,7 @@ from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QComboBox, QHBoxLayout, QToolTip, QVBoxLayout, QWidget
 
-from dataflow.engine.analysis import summarize
 from dataflow.storage.analytics import AnalyticsStore
-from dataflow.storage.metadata import ProjectError
 from dataflow.ui.data_widgets import DataPage, data_table, fill_table
 from dataflow.ui.pages import PAGES, card, fields, label
 from dataflow.ui.projects import _button
@@ -79,10 +77,14 @@ class BarChart(QWidget):
 
 
 class DashboardPage(DataPage):
+    PAGE_SIZE = 100
+
     def __init__(self, navigate):
         super().__init__(PAGES["dashboard"])
         self.runs = []
-        self.rows = []
+        self.groups = []
+        self.page_index = 0
+        self.group_heading = "Count"
         self.columns = ()
         self.loading = False
         panel = card()
@@ -148,6 +150,15 @@ class DashboardPage(DataPage):
         dl.addWidget(label("Grouped results", "sectionHeading"))
         self.table = data_table("dashboardTable", 220)
         dl.addWidget(self.table)
+        paging = QHBoxLayout()
+        self.previous = _button("Previous", "previousDashboardPage", lambda: self._show_page(-1))
+        self.next = _button("Next", "nextDashboardPage", lambda: self._show_page(1))
+        self.page_label = label("", "cardText")
+        paging.addWidget(self.previous)
+        paging.addWidget(self.page_label)
+        paging.addWidget(self.next)
+        paging.addStretch()
+        dl.addLayout(paging)
         self.content.addWidget(details)
         self.content.addStretch()
         self.selection.currentIndexChanged.connect(self._load)
@@ -191,7 +202,8 @@ class DashboardPage(DataPage):
     def _load(self, *_):
         if self.loading:
             return
-        self.rows = []
+        self.groups = []
+        self.page_index = 0
         self.columns = ()
         self.chart.set_values([])
         fill_table(self.table, (), ())
@@ -215,18 +227,7 @@ class DashboardPage(DataPage):
         self.loading = False
         self.update_controls()
         if run:
-            project = self.project
-
-            def ready(rows):
-                self.rows = rows
-                self._filter_values()
-                self._calculate()
-
-            self.run_task(
-                lambda: AnalyticsStore(project).clean(run.run_id),
-                ready,
-                "Loading completed snapshot…",
-            )
+            self._calculate()
         else:
             self.notice.setText("Complete a pipeline run to analyze data.")
 
@@ -235,42 +236,43 @@ class DashboardPage(DataPage):
             return
         self.filter_value.clear()
         column = self.filter_column.currentData()
-        if column is not None:
-            index = self.columns.index(column)
-            for value in sorted(
-                {row[index] for row in self.rows}, key=lambda v: (v is not None, str(v))
-            ):
-                self.filter_value.addItem("(null)" if value is None else str(value), value)
+        run = next((r for r in self.runs if r.run_id == self.selection.currentData()), None)
+        if column is not None and run is not None:
+            store = AnalyticsStore(self.project)
+
+            def ready(values):
+                for value in values:
+                    self.filter_value.addItem("(null)" if value is None else str(value), value)
+
+            self.run_task(
+                lambda: store.distinct_values(run, column), ready, "Loading filter values…"
+            )
         self.update_controls()
 
     def _calculate(self):
-        if not self.columns:
+        run = next((r for r in self.runs if r.run_id == self.selection.currentData()), None)
+        if run is None or self.busy:
             return
-        try:
-            count, skipped, total, groups = summarize(
-                self.columns,
-                self.rows,
-                group=self.group.currentData(),
-                measure=self.measure.currentData(),
-                operation=self.operation.currentText(),
-                filter_column=self.filter_column.currentData(),
-                filter_value=self.filter_value.currentData(),
-            )
+        store = AnalyticsStore(self.project)
+        group, measure = self.group.currentData(), self.measure.currentData()
+        operation = self.operation.currentText()
+        filter_column, filter_value = self.filter_column.currentData(), self.filter_value.currentData()
+
+        def ready(result):
+            count, skipped, total, self.groups = result
             for widget, value in zip(self.metrics, (count, total, skipped), strict=True):
                 widget.setText("—" if value is None else str(value))
-            fill_table(
-                self.table,
-                ("Group", self.operation.currentText().title()),
-                [("(null)" if k is None else k, "—" if v is None else v) for k, v in groups],
-            )
-            self.chart.set_values(groups)
+            self.page_index = 0
+            self.group_heading = operation.title()
+            self._show_page()
+            self.chart.set_values(self.groups)
             self.notice.setText(
-                f"{len(groups)} groups · {count} matching rows · {skipped} skipped for numeric aggregation"
+                f"{len(self.groups)} groups · {count} matching rows · {skipped} skipped for numeric aggregation"
             )
             if (
                 total is not None
-                and self.operation.currentText() != "count"
-                and str(self.measure.currentData()).lower().endswith(" paise")
+                and operation != "count"
+                and str(measure).lower().endswith(" paise")
             ):
                 with localcontext() as ctx:
                     ctx.prec = 700
@@ -278,8 +280,27 @@ class DashboardPage(DataPage):
                         self.notice.text()
                         + f". Aggregate in paise; INR {total / 100:,.2f} (display rounded)."
                     )
-        except (ValueError, ProjectError) as exc:
-            self.notice.setText(str(exc))
+        self.run_task(
+            lambda: store.summarize(
+                run, group=group, measure=measure, operation=operation,
+                filter_column=filter_column, filter_value=filter_value,
+            ),
+            ready,
+            "Calculating dashboard…",
+        )
+
+    def _show_page(self, direction=0):
+        self.page_index += direction
+        start = self.page_index * self.PAGE_SIZE
+        page = self.groups[start:start + self.PAGE_SIZE]
+        fill_table(
+            self.table, ("Group", self.group_heading),
+            [("(null)" if k is None else k, "—" if v is None else v) for k, v in page],
+        )
+        self.page_label.setText(
+            f"{start + 1}–{start + len(page)} of {len(self.groups)}" if page else ""
+        )
+        self.update_controls()
 
     def update_controls(self, *_):
         enabled = bool(self.project and not self.busy)
@@ -290,3 +311,8 @@ class DashboardPage(DataPage):
         self.measure.setEnabled(loaded and self.operation.currentText() != "count")
         self.filter_value.setEnabled(loaded and self.filter_column.currentData() is not None)
         self.apply.setEnabled(loaded)
+        self.page_label.setVisible(len(self.groups) > self.PAGE_SIZE)
+        self.previous.setVisible(len(self.groups) > self.PAGE_SIZE)
+        self.next.setVisible(len(self.groups) > self.PAGE_SIZE)
+        self.previous.setEnabled(loaded and self.page_index > 0)
+        self.next.setEnabled(loaded and (self.page_index + 1) * self.PAGE_SIZE < len(self.groups))

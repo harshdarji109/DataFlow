@@ -1,5 +1,6 @@
 """Local project metadata and a catalog of known workspaces."""
 
+import json
 import re
 import sqlite3
 from contextlib import contextmanager
@@ -76,6 +77,34 @@ def _check_identity(connection, expected):
     version = connection.execute("PRAGMA user_version").fetchone()[0]
     if app_id != expected or version != SCHEMA_VERSION:
         raise ProjectError("This database is not a supported DataFlow database.")
+
+
+def _relativize_source_paths(project, previous_workspace):
+    with _connect(project.database_path) as db:
+        db.execute("BEGIN IMMEDIATE")
+        columns = {row["name"] for row in db.execute("PRAGMA table_info(sources)")}
+        if "path" in columns:
+            for source_id, value in db.execute("SELECT source_id,path FROM sources").fetchall():
+                path = Path(value)
+                if path.is_relative_to(previous_workspace):
+                    db.execute("UPDATE sources SET path=? WHERE source_id=?", (
+                        str(path.relative_to(previous_workspace)), source_id,
+                    ))
+        columns = {row["name"] for row in db.execute("PRAGMA table_info(pipeline_versions)")}
+        if "source_revision_json" in columns:
+            rows = db.execute(
+                "SELECT version_id,source_revision_json FROM pipeline_versions "
+                "WHERE source_revision_json IS NOT NULL"
+            ).fetchall()
+            for version_id, value in rows:
+                revision = json.loads(value)
+                path = Path(revision["path"])
+                if path.is_relative_to(previous_workspace):
+                    revision["path"] = str(path.relative_to(previous_workspace))
+                    db.execute(
+                        "UPDATE pipeline_versions SET source_revision_json=? WHERE version_id=?",
+                        (json.dumps(revision), version_id),
+                    )
 
 
 class ProjectStore:
@@ -186,6 +215,8 @@ class ProjectStore:
             ).fetchone()
             if conflict and conflict["project_id"] != project.project_id:
                 raise ProjectError("This workspace path belongs to a different registered project.")
+            if old and old_path != project.workspace:
+                _relativize_source_paths(project, old_path)
             db.execute(
                 """INSERT INTO registered_projects(project_id, workspace, name)
                    VALUES (?, ?, ?)

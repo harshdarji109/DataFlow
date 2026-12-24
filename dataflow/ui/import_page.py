@@ -188,7 +188,9 @@ class ImportPage(DataPage):
         self._invalidate()
         if source:
             self.notice.setText(
-                "Saved source loaded. Preview to check the current file or browse to reconnect a moved file."
+                "Saved source loaded. Preview to check the current file."
+                if source.path.is_file()
+                else "Source file not found. Browse to its new location, then preview and save to relink it."
             )
 
     def _path_changed(self):

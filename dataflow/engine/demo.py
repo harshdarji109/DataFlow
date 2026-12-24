@@ -38,9 +38,12 @@ def attendance_steps():
     ]
 
 
+def resource_samples():
+    return Path(__file__).resolve().parents[2] / "samples"
+
+
 def demo(domain):
-    samples = Path(__file__).resolve().parents[2] / "samples"
-    dataset = load_dataset(samples / f"{domain}.csv")
+    dataset = load_dataset(resource_samples() / f"{domain}.csv")
     result = run_pipeline(dataset, sales_steps() if domain == "sales" else attendance_steps())
     print(f"\n{domain.title()} - Stage C engine demo")
     for log in result.step_logs:

@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 
 from dataflow import __version__
 from dataflow.engine.dataset import load_dataset
-from dataflow.engine.demo import attendance_steps, sales_steps
+from dataflow.engine.demo import attendance_steps, resource_samples, sales_steps
 from dataflow.engine.joins import join_sources, save_join
 from dataflow.engine.readers import ReadOptions, fingerprint, preview_dataset
 from dataflow.engine.runner import execute
@@ -20,10 +20,6 @@ from dataflow.storage.metadata import ProjectStore
 from dataflow.storage.pipelines import PipelineStore
 from dataflow.storage.schedules import ScheduleStore
 from dataflow.storage.sources import SourceStore
-
-
-def resource_samples():
-    return Path(__file__).resolve().parent.parent / "samples"
 
 
 def release_check(app, report_path=None):

@@ -11,14 +11,9 @@ from tempfile import TemporaryDirectory
 
 DEPENDENCIES = (
     ("PySide6", "PySide6"),
-    ("pandas", "pandas"),
-    ("numpy", "numpy"),
     ("duckdb", "duckdb"),
     ("openpyxl", "openpyxl"),
-    ("pyarrow", "pyarrow"),
-    ("pyqtgraph", "pyqtgraph"),
     ("networkx", "networkx"),
-    ("APScheduler", "apscheduler"),
     ("pytest", "pytest"),
     ("pytest-qt", "pytestqt"),
     ("Ruff", "ruff"),

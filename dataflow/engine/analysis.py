@@ -25,47 +25,58 @@ def summarize(
     gi = columns.index(group) if group is not None else None
     mi = columns.index(measure) if measure is not None else None
     fi = columns.index(filter_column) if filter_column is not None else None
-    groups = defaultdict(list)
+    groups = defaultdict(lambda: [0, None])
     matched = skipped = 0
-    for row in rows:
-        if fi is not None and row[fi] != filter_value:
-            continue
-        matched += 1
-        key = row[gi] if gi is not None else "All rows"
-        groups[key]  # retain groups whose measure is entirely invalid
-        if operation == "count":
-            groups[key].append(1)
-        else:
-            try:
-                value = Decimal(str(row[mi]).strip())
-                if (
-                    not value.is_finite()
-                    or abs(value.adjusted()) > 308
-                    or len(value.as_tuple().digits) > 38
-                ):
-                    raise InvalidOperation
-            except (InvalidOperation, ValueError):
-                skipped += 1
+    overall = [0, None]
+
+    def accumulate(state, value):
+        count, aggregate = state
+        state[0] = count + 1
+        if aggregate is None:
+            state[1] = value
+        elif operation == "min":
+            state[1] = min(aggregate, value)
+        elif operation == "max":
+            state[1] = max(aggregate, value)
+        elif operation != "count":
+            state[1] = aggregate + value
+
+    with localcontext() as ctx:
+        ctx.prec = 700
+        for row in rows:
+            if fi is not None and row[fi] != filter_value:
                 continue
-            groups[key].append(value)
+            matched += 1
+            key = row[gi] if gi is not None else "All rows"
+            state = groups[key]
+            value = 1
+            if operation != "count":
+                try:
+                    value = Decimal(str(row[mi]).strip())
+                    if (
+                        not value.is_finite()
+                        or abs(value.adjusted()) > 308
+                        or len(value.as_tuple().digits) > 38
+                    ):
+                        raise InvalidOperation
+                except (InvalidOperation, ValueError):
+                    skipped += 1
+                    continue
+            accumulate(state, value)
+            accumulate(overall, value)
 
-    def calc(values):
+    def calc(state):
+        count, aggregate = state
         if operation == "count":
-            return len(values)
-        if not values:
-            return None
-        with localcontext() as ctx:
-            ctx.prec = 700  # exact sums across the supported decimal exponent range
-            if operation == "sum":
-                return sum(values, Decimal(0))
-            if operation == "average":
-                total = sum(values, Decimal(0))
+            return count
+        if operation == "average" and count:
+            with localcontext() as ctx:
                 ctx.prec = 38
-                return total / len(values)
-            return min(values) if operation == "min" else max(values)
+                return aggregate / count
+        return aggregate
 
-    total = calc([v for values in groups.values() for v in values])
-    result = [(key, calc(values)) for key, values in groups.items()]
+    total = calc(overall)
+    result = [(key, calc(state)) for key, state in groups.items()]
     result.sort(
         key=lambda item: (item[1] is not None, item[1] if item[1] is not None else 0), reverse=True
     )

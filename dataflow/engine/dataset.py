@@ -61,7 +61,10 @@ def load_dataset(path, options=DEFAULT_OPTIONS, *, expected_fingerprint=None, ex
     except OSError as exc:
         raise ReaderError(f"Could not read source file: {exc}") from exc
     if expected_fingerprint is not None and before != expected_fingerprint:
-        raise ReaderError("Source changed. Preview and save it again before running a pipeline.")
+        raise ReaderError(
+            "Source changed. Restore the expected file, or save the updated source "
+            "and use a pipeline version configured for it."
+        )
     with open_dataset(path, options) as (columns, records):
         if expected_columns is not None and tuple(expected_columns) != columns:
             raise ReaderError("Source columns changed. Review and save the source settings again.")
