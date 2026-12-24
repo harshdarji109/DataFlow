@@ -1,7 +1,8 @@
 param(
     [string]$Python = (Join-Path $PSScriptRoot '.venv/Scripts/python.exe'),
     [string]$Output = (Join-Path $PSScriptRoot 'dist'),
-    [string]$VerifyArchive
+    [string]$VerifyArchive,
+    [string]$StagingRoot = $env:DATAFLOW_STAGING_ROOT
 )
 
 $ErrorActionPreference = 'Stop'
@@ -9,20 +10,39 @@ $Output = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPat
 if ($VerifyArchive) {
     $VerifyArchive = (Resolve-Path -LiteralPath $VerifyArchive).Path
 }
-$staging = Join-Path ([IO.Path]::GetTempPath()) ("dataflow-build-" + [guid]::NewGuid())
+if (-not $StagingRoot) {
+    $StagingRoot = [IO.Path]::GetTempPath()
+    $localBuild = Join-Path $PSScriptRoot 'build'
+    if ($StagingRoot.Length -gt 110 -and $localBuild.Length -lt $StagingRoot.Length) {
+        $StagingRoot = $localBuild
+    }
+}
+$null = New-Item -ItemType Directory -Path $StagingRoot -Force
+$StagingRoot = (Resolve-Path -LiteralPath $StagingRoot).Path
+$staging = Join-Path $StagingRoot ("df-" + [guid]::NewGuid().ToString('N').Substring(0, 16))
+$qtPlugin = 'extracted/DataFlow/_internal/PySide6/plugins/platforminputcontexts/qtvirtualkeyboardplugin.dll'
+if ((Join-Path $staging $qtPlugin).Length -ge 260) {
+    throw 'The build staging path is too long. Pass -StagingRoot with a shorter writable folder.'
+}
 $null = New-Item -ItemType Directory -Path $staging
 $originalPath = $env:PATH
 $originalPythonPath = $env:PYTHONPATH
 $originalPythonHome = $env:PYTHONHOME
 $originalQtPlatform = $env:QT_QPA_PLATFORM
+$originalTemp = $env:TEMP
+$originalTmp = $env:TMP
 Push-Location $PSScriptRoot
 try {
+    $env:TEMP = $staging
+    $env:TMP = $staging
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $archive = $VerifyArchive
     if (-not $archive) {
         & $Python -m PyInstaller --noconfirm --distpath (Join-Path $staging 'package') `
             --workpath (Join-Path $staging 'work') DataFlow.spec
-        if ($LASTEXITCODE -ne 0) { throw 'PyInstaller failed.' }
+        if ($LASTEXITCODE -ne 0) {
+            throw 'PyInstaller failed. See its output above. For path errors, use a shorter -StagingRoot.'
+        }
 
         $package = Join-Path $staging 'package/DataFlow'
         Copy-Item -LiteralPath 'samples', 'docs', 'README.md' -Destination $package -Recurse
@@ -59,9 +79,11 @@ finally {
     $env:PYTHONPATH = $originalPythonPath
     $env:PYTHONHOME = $originalPythonHome
     $env:QT_QPA_PLATFORM = $originalQtPlatform
+    $env:TEMP = $originalTemp
+    $env:TMP = $originalTmp
     Pop-Location
     $resolvedStaging = (Resolve-Path -LiteralPath $staging).Path
-    if ([IO.Path]::GetDirectoryName($resolvedStaging) -eq [IO.Path]::GetTempPath().TrimEnd('\')) {
+    if ([IO.Path]::GetDirectoryName($resolvedStaging) -eq $StagingRoot.TrimEnd('\')) {
         Remove-Item -LiteralPath $resolvedStaging -Recurse -Force
     }
 }

@@ -10,7 +10,8 @@
 4. Execute against the fingerprint-verified source. Progress is emitted per step;
    cancellation is cooperative. The original source is never edited.
 5. Publish the completed snapshot atomically in `analytics.duckdb` inside the
-   project workspace. The snapshot contains clean data, source/version references,
+   project workspace. Run history shows a publishing stage. Cancellation is checked
+   between batches and before commit. The snapshot contains clean data, source/version references,
    review events, step logs, row outcomes and per-column quality statistics.
    Failed/cancelled attempts are recorded without replacing previous successes.
 6. Choose a historical completed run for analytics or export, even after restarting.

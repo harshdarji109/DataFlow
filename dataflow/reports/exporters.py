@@ -90,6 +90,19 @@ def _xlsx(path, headers, rows):
     workbook.close()
 
 
+def validate_parquet_headers(headers):
+    seen = {}
+    for header in headers:
+        key = header.casefold()
+        if key in seen:
+            raise ProjectError(
+                f"Parquet requires case-insensitively unique column names. "
+                f"{seen[key]!r} conflicts with {header!r}. Rename a column in the pipeline "
+                "or choose CSV or XLSX."
+            )
+        seen[key] = header
+
+
 def export_run(store, run_id, destination, *, kind="clean", overwrite=False):
     run = store.get(run_id)
     _protect(store, run, destination)
@@ -97,6 +110,8 @@ def export_run(store, run_id, destination, *, kind="clean", overwrite=False):
     if kind not in ("clean", "review") or suffix not in (".csv", ".xlsx", ".parquet"):
         raise ProjectError("Select CSV, XLSX or Parquet and a supported dataset.")
     headers = run.columns if kind == "clean" else REVIEW_COLUMNS
+    if suffix == ".parquet" and kind == "clean":
+        validate_parquet_headers(headers)
 
     def write(path):
         if suffix == ".parquet":
@@ -104,8 +119,6 @@ def export_run(store, run_id, destination, *, kind="clean", overwrite=False):
             from dataflow.storage.analytics import _table
 
             if kind == "clean":
-                if len({c.casefold() for c in headers}) != len(headers):
-                    raise ProjectError("Parquet requires case-insensitively unique column names.")
                 query = (
                     "SELECT "
                     + ",".join(f"c{i} AS {quote(c)}" for i, c in enumerate(headers))

@@ -4,9 +4,10 @@ from pathlib import Path
 
 from PySide6.QtWidgets import QComboBox, QFileDialog, QHBoxLayout, QVBoxLayout
 
-from dataflow.reports.exporters import export_run
+from dataflow.reports.exporters import export_run, validate_parquet_headers
 from dataflow.reports.quality_report import export_quality
 from dataflow.storage.analytics import AnalyticsStore
+from dataflow.storage.metadata import ProjectError
 from dataflow.ui.data_widgets import DataPage
 from dataflow.ui.pages import PAGES, card, fields, label
 from dataflow.ui.projects import _button
@@ -32,12 +33,14 @@ class ReportsPage(DataPage):
         self.summary = label("", "cardText", True)
         l.addWidget(self.summary)
         self.export = _button(
-            "Choose location & export", "exportResults", self._export, primary=True
+            "Choose location and export", "exportResults", self._export, primary=True
         )
         actions = QHBoxLayout()
         actions.addWidget(self.export)
         actions.addStretch()
         l.addLayout(actions)
+        self.format_notice = label("", "cardText", True)
+        l.addWidget(self.format_notice)
         l.addWidget(self.notice)
         layout = QHBoxLayout()
         layout.addWidget(panel, 2)
@@ -57,6 +60,7 @@ class ReportsPage(DataPage):
         self.content.addLayout(layout)
         self.content.addStretch()
         self.kind.currentIndexChanged.connect(self._formats)
+        self.format.currentIndexChanged.connect(self.update_controls)
         self.selection.currentIndexChanged.connect(self._select)
         self._formats()
         self.set_project(None)
@@ -110,7 +114,7 @@ class ReportsPage(DataPage):
         self.update_controls()
 
     def _export(self):
-        if not self.project or not self.selection.currentData():
+        if not self.export.isEnabled():
             return
         extension = self.format.currentText().lower()
         kind = ("clean", "review", "quality")[self.kind.currentIndex()]
@@ -152,4 +156,13 @@ class ReportsPage(DataPage):
         enabled = bool(self.project and not self.busy)
         for w in (self.selection, self.kind, self.format):
             w.setEnabled(enabled)
-        self.export.setEnabled(enabled and self.selection.currentData() is not None)
+        run = next((r for r in self.runs if r.run_id == self.selection.currentData()), None)
+        error = ""
+        if run and self.kind.currentIndex() == 0 and self.format.currentText() == "Parquet":
+            try:
+                validate_parquet_headers(run.columns)
+            except ProjectError as exc:
+                error = str(exc)
+        self.format_notice.setText(error)
+        self.format_notice.setVisible(bool(error))
+        self.export.setEnabled(enabled and run is not None and not error)

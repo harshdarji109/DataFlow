@@ -182,7 +182,7 @@ class MainWindow(QMainWindow):
         bar.addWidget(separator)
         self.page_title = QLabel()
         self.page_title.setObjectName("breadcrumbCurrent")
-        bar.addWidget(self.page_title)
+        bar.addWidget(self.page_title, alignment=Qt.AlignmentFlag.AlignVCenter)
         bar.addStretch()
         self.project_label = QLabel("No project open")
         self.project_label.setObjectName("projectIndicator")
@@ -287,7 +287,10 @@ class MainWindow(QMainWindow):
                 else:
                     page.refresh_sources()
         self.stack.setCurrentWidget(self._scroll_areas[key])
-        self.page_title.setText(PAGES[key].title)
+        title = PAGES[key].title
+        self.page_title.setText(title)
+        self.page_title.setMinimumWidth(self.page_title.sizeHint().width())
+        self.page_title.setToolTip(title)
         self._buttons[key].setChecked(True)
         self._buttons[key].setFocus(Qt.FocusReason.OtherFocusReason)
         for name, button in self._buttons.items():

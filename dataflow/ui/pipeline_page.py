@@ -340,8 +340,15 @@ class PipelinePage(DataPage):
         try:
             cols = self._columns(len(self.steps))
             self.schema.setText("Output columns: " + ", ".join(cols))
-            self.notice.setText("Unsaved changes" if self.dirty else "Pipeline ready")
             self.valid = bool(self.steps and any(s.enabled for s in self.steps))
+            if not self.steps:
+                self.notice.setText("Add a processing step.")
+            elif not self.valid:
+                self.notice.setText("Enable a processing step.")
+            elif not self.name.text().strip():
+                self.notice.setText("Enter a pipeline name.")
+            else:
+                self.notice.setText("Unsaved changes" if self.dirty else "Pipeline ready")
         except ValueError as exc:
             self.valid = False
             self.schema.setText("")

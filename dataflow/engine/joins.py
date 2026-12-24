@@ -3,6 +3,7 @@
 import csv
 import json
 import sqlite3
+import sys
 from collections import defaultdict
 from dataclasses import asdict, dataclass
 from uuid import uuid4
@@ -125,6 +126,22 @@ def join_sources(left, right, left_keys, right_keys, mode):
 
 def save_join(project, result, left, right, left_keys, right_keys, mode):
     """Publish a uniquely named derived CSV and audit manifest; originals stay untouched."""
+    folder = project.workspace / "joins"
+    token = uuid4().hex
+    if sys.platform == "win32":
+        # Leave space for both outputs on Windows installations with legacy path limits.
+        fixed_length = len(str(folder / "join-.json").encode("utf-16-le")) // 2
+        available = 259 - fixed_length
+        if available < 12:
+            raise ValueError(
+                "The workspace path is too long for the joined files. Move the workspace "
+                "to a shorter path, reopen it, and try again."
+            )
+        token = token[:available]
+    name = "join-" + token
+    path, manifest = folder / (name + ".csv"), folder / (name + ".json")
+    if folder.resolve().parent != project.workspace.resolve():
+        raise ValueError("Join output directory is outside the project workspace.")
     store = SourceStore(project)
     with _connect(project.database_path, mode="ro") as db:
         store._verify(db, write=True)
@@ -134,12 +151,7 @@ def save_join(project, result, left, right, left_keys, right_keys, mode):
             raise ValueError("A saved source changed after the join preview. Recompute the join.")
         if fingerprint(source.path) != source.fingerprint:
             raise ValueError("An input changed after the join preview. Recompute the join.")
-    folder = project.workspace / "joins"
     folder.mkdir(exist_ok=True)
-    name = "join-" + uuid4().hex
-    path, manifest = folder / (name + ".csv"), folder / (name + ".json")
-    if folder.resolve().parent != project.workspace.resolve():
-        raise ValueError("Join output directory is outside the project workspace.")
     created = []
     try:
         with path.open("x", encoding="utf-8-sig", newline="") as file:

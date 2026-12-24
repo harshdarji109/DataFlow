@@ -2,6 +2,8 @@
 
 import json
 import sqlite3
+import sys
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -13,6 +15,7 @@ from dataflow.engine.dataset import Dataset, load_dataset
 from dataflow.engine.demo import sales_steps
 from dataflow.engine.extra_readers import list_tables
 from dataflow.engine.joins import join_datasets, join_sources, save_join
+from dataflow.engine.pipeline import Step
 from dataflow.engine.profiling import profile_dataset
 from dataflow.engine.readers import ReaderError, ReadOptions, fingerprint, preview_dataset
 from dataflow.engine.runner import execute
@@ -121,6 +124,34 @@ def test_join_saved_and_audited(workspace):
     right.path.write_text('[{"Order ID":"changed"}]', encoding="utf-8")
     with pytest.raises(ValueError, match="changed"):
         save_join(project, result, left, right, ["Order ID"], ["Order ID"], "full")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows legacy path limit")
+def test_deep_workspace_join_and_snapshot(workspace):
+    catalog, project, (left, right) = workspace
+    root = project.workspace.parent
+    suffix = Path("x") / "Nested-00000000" / "joins" / ("join-" + "0" * 32 + ".json")
+    padding = 278 - len(str(root / suffix))
+    assert padding >= 0, "Run the test with a shorter pytest base directory."
+    nested = catalog.create_project("Nested", "", root / ("x" * (padding + 1)))
+    sources = SourceStore(nested)
+    left, right = [
+        sources.save(s.path, s.options, s.fingerprint, s.columns) for s in (left, right)
+    ]
+    keys = ["Order ID"]
+    result = join_sources(left, right, keys, keys, "full")
+    source, manifest = save_join(nested, result, left, right, keys, keys, "full")
+    assert source.path.is_file() and manifest.is_file()
+    assert len(str(manifest)) < 260
+    version = PipelineStore(nested).save("Joined data", source.source_id, [Step("dedupe", "duplicates")])
+    run = execute(nested, version.version_id)
+    assert run.status == "completed", run.error
+    assert len(AnalyticsStore(nested).clean(run.run_id)) == 5
+
+    too_deep = replace(nested, workspace=nested.workspace / ("y" * 30))
+    with pytest.raises(ValueError, match="Move the workspace to a shorter path"):
+        save_join(too_deep, result, left, right, keys, keys, "full")
+    assert not too_deep.workspace.exists()
 
 
 def test_graph_drag_connect_cycle_and_persistence(qtbot, workspace):

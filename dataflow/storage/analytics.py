@@ -9,6 +9,7 @@ from decimal import Decimal
 from itertools import islice
 from uuid import uuid4
 
+from dataflow.engine.pipeline import PipelineCancelled
 from dataflow.engine.rules.common import missing
 from dataflow.storage.metadata import ProjectError, _connect, _now
 from dataflow.storage.sources import SourceStore, stored_source_path
@@ -41,16 +42,18 @@ def _type(values):
     return "VARCHAR"
 
 
-def _insert_rows(db, table, rows, width):
-    """Bound multi-row statements reduce per-row SQL overhead without changing value types."""
+def _insert_rows(db, table, rows, width, checkpoint):
+    """Bind one list per column and let the target schema convert each value."""
     source = iter(rows)
-    limit = max(1, min(256, 16000 // width))
-    placeholders = "(" + ",".join("?" for _ in range(width)) + ")"
-    while batch := list(islice(source, limit)):
-        db.execute(
-            f"INSERT INTO {table} VALUES " + ",".join([placeholders] * len(batch)),
-            [value for row in batch for value in row],
-        )
+    batch_size = max(1, min(4096, 65536 // width))
+    query = f"INSERT INTO {table} SELECT " + ",".join(["unnest(?::VARCHAR[])"] * width)
+    while batch := list(islice(source, batch_size)):
+        checkpoint()
+        columns = [
+            [None if value is None else str(value) for value in column]
+            for column in zip(*batch, strict=True)
+        ]
+        db.execute(query, columns)
 
 
 @dataclass(frozen=True)
@@ -166,10 +169,23 @@ class AnalyticsStore:
                 ],
             )
 
-    def complete(self, run_id, result):
+    def complete(self, run_id, result, *, is_cancelled=None):
+        def checkpoint():
+            if is_cancelled and is_cancelled():
+                raise PipelineCancelled("Cancelled while publishing results.")
+
         table = _table(run_id)
         columns = result.clean.columns
-        types = tuple(_type([r.values[i] for r in result.clean.rows]) for i in range(len(columns)))
+        stats = []
+        for i, column in enumerate(columns):
+            checkpoint()
+            values = [row.values[i] for row in result.clean.rows]
+            present = {value for value in values if not missing(value)}
+            stats.append((
+                run_id, i, column, _type(values),
+                sum(missing(value) for value in values), len(present),
+            ))
+        types = tuple(stat[3] for stat in stats)
         with self.connect(write=True) as db:
             db.execute("BEGIN TRANSACTION")
             try:
@@ -180,17 +196,8 @@ class AnalyticsStore:
                     + ")"
                 )
                 if result.clean.rows:
-                    rows = (
-                        (
-                            r.source_row,
-                            *(
-                                str(v) if t == "VARCHAR" and v is not None else v
-                                for v, t in zip(r.values, types, strict=True)
-                            ),
-                        )
-                        for r in result.clean.rows
-                    )
-                    _insert_rows(db, table, rows, len(types) + 1)
+                    rows = ((r.source_row, *r.values) for r in result.clean.rows)
+                    _insert_rows(db, table, rows, len(types) + 1, checkpoint)
                 if result.review:
                     _insert_rows(
                         db,
@@ -212,6 +219,7 @@ class AnalyticsStore:
                             for i, e in enumerate(result.review)
                         ),
                         11,
+                        checkpoint,
                     )
                 if result.outcomes:
                     _insert_rows(
@@ -222,21 +230,9 @@ class AnalyticsStore:
                             for o in result.outcomes
                         ),
                         5,
+                        checkpoint,
                     )
                 self._logs(db, run_id, result.step_logs)
-                stats = []
-                for i, (column, kind) in enumerate(zip(columns, types, strict=True)):
-                    values = [r.values[i] for r in result.clean.rows]
-                    stats.append(
-                        (
-                            run_id,
-                            i,
-                            column,
-                            kind,
-                            sum(missing(v) for v in values),
-                            len({v for v in values if not missing(v)}),
-                        )
-                    )
                 db.executemany("INSERT INTO quality_columns VALUES (?,?,?,?,?,?)", stats)
                 db.execute(
                     """UPDATE runs SET status='completed', ended_at=?, input_count=?, accepted=?, excluded=?,
@@ -252,6 +248,7 @@ class AnalyticsStore:
                         run_id,
                     ],
                 )
+                checkpoint()
                 db.execute("COMMIT")
             except BaseException:
                 db.execute("ROLLBACK")

@@ -8,15 +8,18 @@ from dataflow.storage.recovery import execution_lease, recover_locked
 from dataflow.storage.sources import SourceStore
 
 
-def execute(project, version_id, *, is_cancelled=None, on_step=None, on_started=None):
+def execute(project, version_id, *, is_cancelled=None, on_step=None, on_started=None,
+            on_publishing=None):
     with execution_lease(project):
         recover_locked(project)
         return execute_locked(
-            project, version_id, is_cancelled=is_cancelled, on_step=on_step, on_started=on_started
+            project, version_id, is_cancelled=is_cancelled, on_step=on_step, on_started=on_started,
+            on_publishing=on_publishing,
         )
 
 
-def execute_locked(project, version_id, *, is_cancelled=None, on_step=None, on_started=None):
+def execute_locked(project, version_id, *, is_cancelled=None, on_step=None, on_started=None,
+                   on_publishing=None):
     version = next(
         (v for v in PipelineStore(project).list_versions() if v.version_id == version_id), None
     )
@@ -43,7 +46,9 @@ def execute_locked(project, version_id, *, is_cancelled=None, on_step=None, on_s
         result = run_source(source, version.steps, is_cancelled=is_cancelled, on_step=progress)
         if is_cancelled and is_cancelled():
             raise PipelineCancelled("Cancelled before publishing results.")
-        store.complete(run_id, result)
+        if on_publishing:
+            on_publishing()
+        store.complete(run_id, result, is_cancelled=is_cancelled)
     except PipelineCancelled as exc:
         store.fail(run_id, "cancelled", str(exc), logs)
     except Exception as exc:  # noqa: BLE001 - record unsuccessful executions at service boundary

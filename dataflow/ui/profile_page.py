@@ -93,7 +93,7 @@ class ProfilePage(DataPage):
         formats = ("YYYY-MM-DD", "DD/MM/YYYY", "MM/DD/YYYY", "DD-MM-YYYY", "YYYY/MM/DD")
         for display, value in zip(formats, DATE_FORMATS, strict=True):
             self.date_format.addItem(display, value)
-        self.save_type = _button("Save type & rescan", "saveType", self._save_type)
+        self.save_type = _button("Save type and rescan", "saveType", self._save_type)
         type_row.addWidget(self.kind, 1)
         type_row.addWidget(self.date_format, 1)
         details_layout.addLayout(type_row)

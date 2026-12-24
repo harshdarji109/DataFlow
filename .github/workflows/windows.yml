@@ -30,6 +30,10 @@ jobs:
         run: python main.py --smoke-test
       - name: Run tests
         run: python -m pytest -q
+      - name: Check breadcrumb layout at 150% display scale
+        env:
+          QT_SCALE_FACTOR: '1.5'
+        run: python -m pytest -q tests/test_startup.py -k breadcrumb
       - name: Run Ruff
         run: python -m ruff check .
       - name: Build and check the extracted ZIP

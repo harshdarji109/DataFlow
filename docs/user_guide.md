@@ -29,7 +29,8 @@ source before running. Developers can use Setup-DataFlow.cmd and Run-DataFlow.cm
    Versions saved before source pinning continue to use the latest saved source.
 5. **Run:** execute a saved version. Watch progress and wait until completion.
    Cancel cooperatively if required. In Run history select the run to inspect
-   accepted rows, exclusions, flags, step logs and per-column quality.
+   accepted rows, exclusions, flags and step logs. The HTML quality report
+   includes per-column quality statistics.
 6. **Dashboard:** choose a completed run, grouping, aggregation and optional
    exact-value filter. Review totals and grouped values; the chart shows the
    top ten groups. The grouped table shows 100 groups per page.
@@ -62,6 +63,8 @@ values. The result is five input, three accepted, two excluded.
 | Another execution is active | Wait until the other run or application instance finishes. |
 | App stopped mid-run | Relaunch; interrupted attempts are failed, previous completed results remain. Inspect the error then rerun explicitly if appropriate. |
 | Export refused | Choose a fresh output path that is not an input or database. |
+| Parquet columns conflict | Choose CSV or XLSX, or rename one of the displayed columns and run a new pipeline version. |
+| Join workspace path is too long | Close DataFlow, move the workspace to a shorter path, and reopen it from Projects. |
 | Schedule did not run | Keep the application open, the laptop awake, and check enabled status and due time. |
 | App will not launch from distribution | Extract the entire folder, not just DataFlow.exe. Developers can run the verification script. |
 

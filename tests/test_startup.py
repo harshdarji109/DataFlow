@@ -114,3 +114,18 @@ def test_unknown_page(window):
 def test_reports_label(window):
     button = window.findChild(QPushButton, "nav_reports")
     assert button.text() == "Reports && exports"
+
+
+@pytest.mark.parametrize("page", ["reports", "pipelines"])
+@pytest.mark.parametrize("size", [(940, 620), (1440, 920)])
+def test_breadcrumb_fits_window(qtbot, window, page, size):
+    project = window.store.create_project("Long project name " * 5, "", window.default_workspace)
+    window.set_active_project(project)
+    window.resize(*size)
+    window.navigate(page)
+    crumb = window.page_title
+    qtbot.waitUntil(lambda: crumb.width() >= crumb.sizeHint().width())
+    assert crumb.fontMetrics().horizontalAdvance(crumb.text()) <= crumb.contentsRect().width()
+    assert crumb.fontMetrics().height() <= crumb.contentsRect().height()
+    assert crumb.geometry().right() < crumb.parentWidget().contentsRect().right()
+    assert crumb.toolTip() == PAGES[page].title

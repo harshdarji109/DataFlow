@@ -2,25 +2,29 @@
 
 import csv
 from pathlib import Path
+from threading import Event
 
 import duckdb
 import pytest
 from openpyxl import load_workbook
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QPushButton
+from PySide6.QtWidgets import QFileDialog, QPushButton
 
 from dataflow.engine.analysis import summarize
 from dataflow.engine.dataset import load_dataset
 from dataflow.engine.demo import sales_steps
+from dataflow.engine.pipeline import Step
 from dataflow.engine.readers import ReadOptions, fingerprint
 from dataflow.engine.runner import execute
 from dataflow.reports.exporters import export_run
 from dataflow.reports.quality_report import export_quality
+from dataflow.storage import analytics
 from dataflow.storage.analytics import AnalyticsStore
 from dataflow.storage.metadata import ProjectError, ProjectStore
 from dataflow.storage.pipelines import PipelineStore
 from dataflow.storage.sources import SourceStore
 from dataflow.ui.main_window import MainWindow
+from dataflow.ui.reports_page import ReportsPage
 from dataflow.ui.run_review import RunReviewDialog
 from dataflow.ui.step_dialog import StepDialog
 
@@ -118,6 +122,66 @@ def test_failed_cancelled_runs_do_not_replace_success(workspace):
     for run in (cancelled, failed):
         with pytest.raises(ProjectError):
             store.clean(run.run_id)
+
+
+def test_cancel_publication_rolls_back_snapshot_and_audit(workspace, monkeypatch):
+    _, project, source = workspace
+    version = PipelineStore(project).save("Sales", source.source_id, sales_steps())
+    previous = execute(project, version.version_id)
+    store = AnalyticsStore(project)
+    audit = store.review(previous.run_id)
+    cancelled = Event()
+    insert_rows = analytics._insert_rows
+    stages = []
+
+    def cancel_after_insert(*args):
+        insert_rows(*args)
+        cancelled.set()
+
+    monkeypatch.setattr(analytics, "_insert_rows", cancel_after_insert)
+    run = execute(
+        project, version.version_id, is_cancelled=cancelled.is_set,
+        on_publishing=lambda: stages.append("publishing"),
+    )
+    assert stages == ["publishing"]
+    assert run.status == "cancelled" and "publishing" in run.error
+    assert store.review(run.run_id) == []
+    assert store.review(previous.run_id) == audit
+    assert sum(row[-1] for row in store.clean(previous.run_id)) == 430000
+    with store.connect() as db:
+        assert db.execute(
+            "SELECT 1 FROM information_schema.tables WHERE table_name=?",
+            [f"clean_{run.run_id}"],
+        ).fetchone() is None
+        assert not db.execute(
+            "SELECT 1 FROM row_outcomes WHERE run_id=?", [run.run_id]
+        ).fetchall()
+
+
+def test_parquet_conflict_is_reported_before_file_picker(workspace, qtbot, monkeypatch, tmp_path):
+    _, project, _ = workspace
+    path = tmp_path / "conflicts.csv"
+    path.write_text("ID,id\n001,A\n", encoding="utf-8")
+    source = SourceStore(project).save(
+        path, ReadOptions(), fingerprint(path), load_dataset(path).columns
+    )
+    version = PipelineStore(project).save("Conflicts", source.source_id, [Step("dedupe", "duplicates")])
+    run = execute(project, version.version_id)
+    assert run.status == "completed", run.error
+    page = ReportsPage()
+    qtbot.addWidget(page)
+    page.set_project(project)
+    page.format.setCurrentText("Parquet")
+    assert "ID" in page.format_notice.text() and "id" in page.format_notice.text()
+    assert not page.export.isEnabled()
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_: pytest.fail("Unexpected picker"))
+    page._export()
+    target = tmp_path / "conflicts.parquet"
+    with pytest.raises(ProjectError, match="conflicts"):
+        export_run(AnalyticsStore(project), run.run_id, target)
+    assert not target.exists()
+    page.format.setCurrentText("CSV")
+    assert page.export.isEnabled() and not page.format_notice.text()
 
 
 def test_dashboard_aggregation_and_filter(workspace):

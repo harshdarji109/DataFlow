@@ -112,7 +112,7 @@ no separate database server or installation is required.
    A negative quantity remains a valid integer until a later business-rule check.
 4. Select a column to inspect bounded examples of blanks, invalid types or variants.
    Choose an expected type (Text, Integer, Decimal, Date) or automatic inference.
-   For Date, optionally specify the matching format. Click **Save type & rescan**
+   For Date, optionally specify the matching format. Click **Save type and rescan**
    to persist the setting and recompute the full report. Row numbers refer to data
    records after the header, not physical file lines.
 5. For Excel choose `samples\attendance.xlsx`, click **Load sheets** if needed,
@@ -213,6 +213,8 @@ for details and boundaries. No new dependency installation is required.
   environment already installed. The build extracts the ZIP to a temporary folder
   and verifies sales, attendance, exports, joins, scheduling and an isolated Qt launch. See
   `build-release.log` and `dist/release-check.json`.
+  To override a deeply nested staging location, set `DATAFLOW_STAGING_ROOT`
+  to a short writable folder or pass `-StagingRoot` to `build-release.ps1`.
 - Run `Benchmark-DataFlow.cmd` to measure 600, 6,000 and 30,000 generated rows
   in temporary projects. Results are written to `benchmarks/results.json`.
 - The exclusive execution lease prevents concurrent runs in a workspace.

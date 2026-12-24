@@ -16,6 +16,7 @@ from dataflow.ui.projects import _button
 class RunTask(QThread):
     started_run = Signal(str)
     step = Signal(object)
+    publishing = Signal()
     result = Signal(object)
     failed = Signal(str)
 
@@ -33,6 +34,7 @@ class RunTask(QThread):
                 is_cancelled=self.cancel.is_set,
                 on_step=self.step.emit,
                 on_started=self.started_run.emit,
+                on_publishing=self.publishing.emit,
             )
         except Exception as exc:  # noqa: BLE001 - worker boundary
             self.failed.emit(str(exc))
@@ -189,6 +191,7 @@ class RunHistoryPage(DataPage):
         self.task = RunTask(self.project, version_id, self)
         self.task.started_run.connect(lambda run_id: setattr(self, "run_id", run_id))
         self.task.step.connect(self._step)
+        self.task.publishing.connect(self._publishing)
         self.task.result.connect(self._done)
         self.task.failed.connect(
             lambda message: self.notice.setText("Run could not finish: " + message)
@@ -212,7 +215,14 @@ class RunHistoryPage(DataPage):
 
     def _done(self, run):
         self.run_id = run.run_id
+        self.progress.setRange(0, max(1, len(self.logs)))
+        self.progress.setValue(len(self.logs))
         self.notice.setText(f"Run {run.status}." + (" " + run.error if run.error else ""))
+
+    def _publishing(self):
+        self.progress.setRange(0, 0)
+        if not self.task.cancel.is_set():
+            self.notice.setText("Publishing results and audit records…")
 
     def _finished(self):
         task, self.task = self.task, None
