@@ -263,3 +263,27 @@ def test_column_picker_uses_readable_theme(qtbot):
     assert palette.color(QPalette.ColorRole.Text).name() == "#203437"
     assert palette.color(QPalette.ColorRole.Highlight).name() == "#d3ebe4"
     assert palette.color(QPalette.ColorRole.HighlightedText).name() == "#143e37"
+
+
+def test_step_dialog_surfaces_are_readable_with_dark_palette(qtbot):
+    from PySide6.QtGui import QColor, QPalette
+    from PySide6.QtWidgets import QDialogButtonBox, QLabel
+
+    from dataflow.ui.theme import STYLESHEET
+
+    dialog = StepDialog(("Order ID", "Quantity"))
+    qtbot.addWidget(dialog)
+    dark = QPalette()
+    dark.setColor(QPalette.ColorRole.Window, QColor("#222222"))
+    dark.setColor(QPalette.ColorRole.Button, QColor("#222222"))
+    dark.setColor(QPalette.ColorRole.Base, QColor("#222222"))
+    dialog.setPalette(dark)
+    dialog.setStyleSheet(STYLESHEET)
+    dialog.show()
+    heading = dialog.findChild(QLabel, "sectionHeading")
+    buttons = dialog.findChild(QDialogButtonBox)
+    cancel = buttons.button(QDialogButtonBox.StandardButton.Cancel)
+    assert dialog.palette().color(QPalette.ColorRole.Window).name() == "#f3f6f6"
+    assert heading.palette().color(QPalette.ColorRole.WindowText).name() == "#1b3538"
+    assert cancel.palette().color(QPalette.ColorRole.Button).name() == "#ffffff"
+    assert cancel.palette().color(QPalette.ColorRole.ButtonText).name() == "#244743"
