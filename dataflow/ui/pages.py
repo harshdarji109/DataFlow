@@ -48,6 +48,7 @@ PAGES = {
         "Dashboard",
         "Group, filter, and summarize accepted rows from a completed run",
     ),
+    "sql": PageInfo("SQL Workspace", "Query saved sources and completed results with read-only SQL"),
     "reports": PageInfo(
         "Reports & exports",
         "Save clean data, review records, or a quality report from a completed run",

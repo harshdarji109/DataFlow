@@ -36,13 +36,14 @@ from dataflow.ui.projects import ProjectsPage
 from dataflow.ui.reports_page import ReportsPage
 from dataflow.ui.run_history import RunHistoryPage
 from dataflow.ui.schedule_page import SchedulePage
+from dataflow.ui.sql_page import SqlPage
 from dataflow.ui.theme import STYLESHEET
 
 NAV_GROUPS = (
     ("Workspace", ("overview", "projects")),
     ("Prepare", ("import", "profile", "joins", "pipelines")),
     ("Run", ("history", "schedules")),
-    ("Analyze", ("dashboard", "reports")),
+    ("Analyze", ("dashboard", "sql", "reports")),
 )
 NAV_SECTIONS = {key: group for group, keys in NAV_GROUPS for key in keys}
 DATA_PAGES = (
@@ -53,6 +54,7 @@ DATA_PAGES = (
     "history",
     "schedules",
     "dashboard",
+    "sql",
     "reports",
 )
 
@@ -220,6 +222,7 @@ class MainWindow(QMainWindow):
                 self._schedule_changed,
             ),
             "dashboard": DashboardPage(self.navigate),
+            "sql": SqlPage(),
             "reports": ReportsPage(),
         }
         self._pages["history"].runs_changed.connect(self._refresh_overview)

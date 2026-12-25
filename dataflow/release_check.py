@@ -7,12 +7,14 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from dataflow import __version__
+from dataflow.engine.bulk_import import bulk_origin, inspect_bulk, plan_bulk, publish_bulk
 from dataflow.engine.dataset import load_dataset
 from dataflow.engine.demo import attendance_steps, resource_samples, sales_steps
 from dataflow.engine.joins import join_sources, save_join
 from dataflow.engine.readers import ReadOptions, fingerprint, preview_dataset
 from dataflow.engine.runner import execute
 from dataflow.engine.scheduler import execute_due
+from dataflow.engine.sql_workspace import query_datasets, run_query
 from dataflow.reports.exporters import export_run
 from dataflow.reports.quality_report import export_quality
 from dataflow.storage.analytics import AnalyticsStore
@@ -62,6 +64,19 @@ def release_check(app, report_path=None):
                 result.error
             )
             checks["attendance"] = "XLSX 5 input; 3 accepted; 2 excluded"
+            copy = root / "sales-copy.csv"
+            shutil.copyfile(sales.path, copy)
+            combined = publish_bulk(project, plan_bulk(inspect_bulk([
+                (sales.path, ReadOptions()), (copy, ReadOptions()),
+            ])), "Release batch")
+            assert len(load_dataset(combined.path).rows) == 12
+            assert bulk_origin(project, combined.source_id, 7)["source_row"] == 1
+            checks["bulk_import"] = "2 files; 12 rows; source origins retained"
+            tables = query_datasets(project)
+            sql_run = next(table for table in tables if table.identifier == run.run_id)
+            sql_result = run_query(project, (sql_run.key,), f'SELECT SUM("Revenue paise") FROM "{sql_run.alias}"')
+            assert sql_result.rows[0][0] == 430000
+            checks["sql_workspace"] = "isolated SELECT returned 430,000 paise"
             for ext in ("csv", "xlsx", "parquet"):
                 output = export_run(store, run.run_id, root / f"clean-sales.{ext}")
                 assert output.stat().st_size > 0

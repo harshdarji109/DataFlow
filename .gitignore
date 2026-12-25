@@ -16,3 +16,4 @@ exports/
 workspaces/
 .env
 .env.*
+/ppt material/

@@ -67,50 +67,56 @@ class SourceStore:
         path = Path(path).resolve()
         with _connect(self.project.database_path) as db:
             self._verify(db, write=True)
-            db.execute("""CREATE TABLE IF NOT EXISTS sources (
+            return self._save(db, path, options, digest, columns, source_id=source_id)
+
+    def _save(self, db, path, options, digest, columns, *, source_id=None):
+        """Register a source within the caller's project transaction."""
+        db.execute("""CREATE TABLE IF NOT EXISTS sources (
                 source_id TEXT PRIMARY KEY,
                 project_id TEXT NOT NULL REFERENCES projects(project_id),
                 path TEXT NOT NULL, format TEXT NOT NULL, read_options TEXT NOT NULL,
                 fingerprint TEXT NOT NULL, columns_json TEXT NOT NULL,
                 overrides_json TEXT NOT NULL, updated_at TEXT NOT NULL
             )""")
-            existing = (
-                db.execute(
-                    "SELECT * FROM sources WHERE source_id=? AND project_id=?",
-                    (source_id, self.project.project_id),
-                ).fetchone()
-                if source_id
-                else None
-            )
-            if source_id and existing is None:
-                raise ProjectError("This source is no longer registered.")
-            source_id = source_id or uuid4().hex
-            overrides = {}
-            if existing:
-                overrides = {
-                    key: value
-                    for key, value in json.loads(existing["overrides_json"]).items()
-                    if key in columns
-                }
+        existing = (
             db.execute(
-                """INSERT INTO sources VALUES (?,?,?,?,?,?,?,?,?)
+                "SELECT * FROM sources WHERE source_id=? AND project_id=?",
+                (source_id, self.project.project_id),
+            ).fetchone()
+            if source_id
+            else None
+        )
+        if source_id and existing is None:
+            raise ProjectError("This source is no longer registered.")
+        source_id = source_id or uuid4().hex
+        overrides = {}
+        if existing:
+            overrides = {
+                key: value
+                for key, value in json.loads(existing["overrides_json"]).items()
+                if key in columns
+            }
+        db.execute(
+            """INSERT INTO sources VALUES (?,?,?,?,?,?,?,?,?)
                 ON CONFLICT(source_id) DO UPDATE SET path=excluded.path, format=excluded.format,
                 read_options=excluded.read_options, fingerprint=excluded.fingerprint,
                 columns_json=excluded.columns_json, overrides_json=excluded.overrides_json,
                 updated_at=excluded.updated_at""",
-                (
-                    source_id,
-                    self.project.project_id,
-                    stored_source_path(self.project.workspace, path),
-                    path.suffix.lower()[1:],
-                    json.dumps(options.to_dict()),
-                    digest,
-                    json.dumps(columns),
-                    json.dumps(overrides),
-                    _now(),
-                ),
-            )
-        return next(source for source in self.list_sources() if source.source_id == source_id)
+            (
+                source_id,
+                self.project.project_id,
+                stored_source_path(self.project.workspace, path),
+                path.suffix.lower()[1:],
+                json.dumps(options.to_dict()),
+                digest,
+                json.dumps(columns),
+                json.dumps(overrides),
+                _now(),
+            ),
+        )
+        return self._decode(
+            db.execute("SELECT * FROM sources WHERE source_id=?", (source_id,)).fetchone()
+        )
 
     def save_overrides(self, source, overrides):
         if set(overrides) - set(source.columns):

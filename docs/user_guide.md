@@ -57,6 +57,48 @@ build it from source or use `Setup-DataFlow.cmd` and `Run-DataFlow.cmd`.
   whitespace as missing and omits them from distinct counts. Column type and
   date overrides are stored with the saved source.
 
+## Bulk import
+
+1. Open **Import data > Bulk import** and add CSV/XLSX files individually or
+   from one folder (its immediate files, sorted by name). Set the worksheet
+   and header row for each file, and the encoding and delimiter for CSV files.
+2. Choose **Inspect files** to verify their contents and show input row counts.
+   In **Column mapping**, edit target column names to align equivalent fields.
+   Remaining distinct columns are included in first-seen order; absent values
+   are blank. Target names must be nonempty and unique within each input.
+3. Preview the first 100 combined records and publish under a descriptive name.
+   The project stores a managed CSV, along with each input's fingerprint,
+   read options and output row range. Retrying an identical named batch reuses
+   its existing saved source if its content still matches.
+4. View **Batch origins** for a saved bulk source in Import data, or use it in
+   Data profile, Pipelines, Dataset joins and SQL Workspace like any saved
+   source. The source files are read without modification. Changed files must
+   be inspected again before publication. Cancel an active inspection or
+   publication with **Cancel operation**.
+
+## SQL Workspace
+
+1. Open **SQL Workspace** and check saved sources or completed runs in the
+   dataset browser. Select a dataset to inspect its columns and copy its SQL
+   table name. **Use SELECT** inserts a starter query for that dataset.
+2. Write one read-only SELECT or WITH query and choose **Run query**. Raw source
+   columns are presented as text to preserve identifiers and original values;
+   use `CAST` or `TRY_CAST` for numeric calculations. Completed run columns use
+   their saved storage types. Case-insensitively conflicting column names are
+   given unique SQL aliases in the browser.
+3. Query results show 100 rows per page, up to 10,000 rows and 200,000 result
+   cells. The workspace accepts up to two million input cells and uses a
+   30-second execution deadline with cancellation checkpoints, a DuckDB
+   memory setting of 256 MB and no temporary spill files. These are working
+   limits for the local SQL feature, subject to the available system resources.
+4. Save named queries or load a recent query from history (the latest 100
+   executions). SQL runs in an isolated in-memory database containing only
+   selected data; external file access, extension loading and modifying
+   statements are disabled. Query cancellation and errors are recorded.
+5. Export the displayed result as CSV, XLSX or Parquet. A capped result export
+   includes the retained rows shown in the workspace. Registered source files,
+   pinned inputs and original bulk input files are protected from replacement.
+
 ## Guided demo
 
 Choose **Try sample project** on Overview to run the sales example. The run

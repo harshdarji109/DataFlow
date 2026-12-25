@@ -363,3 +363,31 @@ college-specific submission template. The presentation outline is not a PPTX.
 
 All Stage F implementation tasks completed. External-PC compatibility sign-off
 and institutional formatting are the remaining user/team tasks.
+
+## Feature expansion — Phase 0 foundation
+
+Completed 25 December 2026 on release 0.27.0, revision `addee85`. The baseline
+passed 128 tests, and four new reusable fixture and compatibility tests bring
+the full suite to 132 passing tests. Ruff, dependency checks, native Windows
+startup and the packaged release acceptance check passed.
+
+The foundation includes synthetic Excel and CSV datasets, a frozen v0.27.0
+workspace with historical results, and documented contracts for source
+revisions, derived datasets and row provenance. See
+[Phase 0 foundation](expansion_phase0.md) for the verification details and
+compatibility design. The next implementation milestone is Phase 1, bulk
+import followed by SQL Workspace.
+
+## Feature expansion — Phase 1
+
+Implemented in release 0.28.0. Bulk import appends selected CSV/XLSX sources
+with explicit column mapping, verified source fingerprints and persisted row
+origins. SQL Workspace runs bounded read-only queries on approved project data,
+with saved queries, execution history, result paging and CSV/XLSX/Parquet export.
+
+The full automated suite passed (147 tests), including 14 Phase 1 feature
+tests. Ruff, the dependency check and native Windows desktop startup passed.
+The rebuilt Windows executable and ZIP passed all eight packaged checks.
+
+See [Phase 1](expansion_phase1.md) for the new functionality, storage model and
+verification details. The packaged release check now includes both features.

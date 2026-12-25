@@ -1,0 +1,310 @@
+{
+  "release": "0.27.0",
+  "commit": "addee85",
+  "source": {
+    "name": "sales.csv",
+    "bytes_base64": "T3JkZXIgSUQsUHJvZHVjdCxRdWFudGl0eSxVbml0IHByaWNlDQpPMTAxLE1vdXNlLDIsNTAwDQpPMTAxLE1vdXNlLDIsNTAwDQpPMTAyLGtleWJvYXJkLDEsMTIwMA0KTzEwMyxNT1VTRSwzLDUwMA0KTzEwNCxLZXlib2FyZCwtMSwxMjAwDQpPMTA1LFVTQiBDYWJsZSw0LDE1MA0K"
+  },
+  "project": {
+    "application_id": 1145457751,
+    "user_version": 1,
+    "dump": [
+      "BEGIN TRANSACTION;",
+      "CREATE TABLE pipeline_versions (version_id TEXT PRIMARY KEY,\n                pipeline_id TEXT NOT NULL REFERENCES pipelines(pipeline_id), name TEXT NOT NULL,\n                version_no INTEGER NOT NULL, source_id TEXT NOT NULL REFERENCES sources(source_id),\n                steps_json TEXT NOT NULL, created_at TEXT NOT NULL, layout_json TEXT NOT NULL DEFAULT '{}', source_revision_json TEXT, UNIQUE(pipeline_id,version_no));",
+      "INSERT INTO \"pipeline_versions\" VALUES('a66a1ca7112d4adaab991bec2462ded0','1e6829f1d9c74631a3853ed49a38de94','Baseline sales',1,'45537c3b31bc4751b18688370e7e8d82','[{\"step_id\": \"exact-repeats\", \"operation\": \"duplicates\", \"params\": {}, \"depends_on\": [], \"enabled\": true}, {\"step_id\": \"product-names\", \"operation\": \"transformation\", \"params\": {\"mode\": \"text\", \"columns\": [\"Product\"], \"operation\": \"map\", \"mapping\": {\"mouse\": \"Mouse\", \"keyboard\": \"Keyboard\", \"usb cable\": \"USB Cable\"}}, \"depends_on\": [\"exact-repeats\"], \"enabled\": true}, {\"step_id\": \"quantity-type\", \"operation\": \"validation\", \"params\": {\"column\": \"Quantity\", \"check\": \"type\", \"type\": \"Integer\", \"required\": true}, \"depends_on\": [\"product-names\"], \"enabled\": true}, {\"step_id\": \"quantity-positive\", \"operation\": \"validation\", \"params\": {\"column\": \"Quantity\", \"check\": \"range\", \"min\": \"1\", \"required\": true}, \"depends_on\": [\"quantity-type\"], \"enabled\": true}, {\"step_id\": \"price-valid\", \"operation\": \"validation\", \"params\": {\"column\": \"Unit price\", \"check\": \"range\", \"min\": \"0\", \"required\": true}, \"depends_on\": [\"quantity-positive\"], \"enabled\": true}, {\"step_id\": \"revenue\", \"operation\": \"transformation\", \"params\": {\"mode\": \"derive\", \"new_column\": \"Revenue paise\", \"left\": \"Quantity\", \"right\": \"Unit price\", \"operator\": \"multiply\", \"factor\": \"100\", \"type\": \"Integer\"}, \"depends_on\": [\"price-valid\"], \"enabled\": true}]','2026-12-25T21:53:05+00:00','{}','{\"source_id\": \"45537c3b31bc4751b18688370e7e8d82\", \"path\": \"sales.csv\", \"options\": {\"encoding\": \"utf-8-sig\", \"delimiter\": \",\", \"header_row\": 1, \"sheet\": null, \"table\": null}, \"fingerprint\": \"1f7649026274dc3b0b695c4efdafcac2db33287ef037a29c7def1ffa738c903b\", \"columns\": [\"Order ID\", \"Product\", \"Quantity\", \"Unit price\"], \"overrides\": {}}');",
+      "CREATE TABLE pipelines (pipeline_id TEXT PRIMARY KEY,\n                project_id TEXT NOT NULL REFERENCES projects(project_id), name TEXT NOT NULL);",
+      "INSERT INTO \"pipelines\" VALUES('1e6829f1d9c74631a3853ed49a38de94','176d1995b5b9436d8accaa135b0ed302','Baseline sales');",
+      "CREATE TABLE projects (\n                    project_id TEXT PRIMARY KEY,\n                    name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 100),\n                    description TEXT NOT NULL,\n                    created_at TEXT NOT NULL,\n                    updated_at TEXT NOT NULL,\n                    archived_at TEXT\n                );",
+      "INSERT INTO \"projects\" VALUES('176d1995b5b9436d8accaa135b0ed302','Phase 0 sales baseline','Synthetic release fixture','2026-12-25T21:53:05+00:00','2026-12-25T21:53:05+00:00',NULL);",
+      "CREATE TABLE schedule_occurrences (occurrence_id TEXT PRIMARY KEY,\n            schedule_id TEXT NOT NULL REFERENCES schedules(schedule_id), due_at TEXT NOT NULL,\n            started_at TEXT NOT NULL, status TEXT NOT NULL, run_id TEXT, detail TEXT,\n            UNIQUE(schedule_id,due_at));",
+      "INSERT INTO \"schedule_occurrences\" VALUES('6877f88f21d24097a0b8df71a316c8c9','fa51de2e80164dcdb3586e5303e78280','2026-12-25T21:53:05+00:00','2026-12-25T21:53:05+00:00','completed','5851e6f146ce4f8884c7a9845df46ac9',NULL);",
+      "CREATE TABLE schedules (schedule_id TEXT PRIMARY KEY,\n            version_id TEXT NOT NULL REFERENCES pipeline_versions(version_id), next_at TEXT NOT NULL,\n            interval_minutes INTEGER NOT NULL, enabled INTEGER NOT NULL);",
+      "INSERT INTO \"schedules\" VALUES('fa51de2e80164dcdb3586e5303e78280','a66a1ca7112d4adaab991bec2462ded0','2026-12-25T21:53:05+00:00',0,0);",
+      "CREATE TABLE sources (\n                source_id TEXT PRIMARY KEY,\n                project_id TEXT NOT NULL REFERENCES projects(project_id),\n                path TEXT NOT NULL, format TEXT NOT NULL, read_options TEXT NOT NULL,\n                fingerprint TEXT NOT NULL, columns_json TEXT NOT NULL,\n                overrides_json TEXT NOT NULL, updated_at TEXT NOT NULL\n            );",
+      "INSERT INTO \"sources\" VALUES('45537c3b31bc4751b18688370e7e8d82','176d1995b5b9436d8accaa135b0ed302','sales.csv','csv','{\"encoding\": \"utf-8-sig\", \"delimiter\": \",\", \"header_row\": 1, \"sheet\": null, \"table\": null}','1f7649026274dc3b0b695c4efdafcac2db33287ef037a29c7def1ffa738c903b','[\"Order ID\", \"Product\", \"Quantity\", \"Unit price\"]','{}','2026-12-25T21:53:05+00:00');",
+      "COMMIT;"
+    ]
+  },
+  "analytics": {
+    "clean_5851e6f146ce4f8884c7a9845df46ac9": {
+      "schema": "CREATE TABLE clean_5851e6f146ce4f8884c7a9845df46ac9(source_row BIGINT, c0 VARCHAR, c1 VARCHAR, c2 VARCHAR, c3 VARCHAR, c4 DECIMAL(6,0));",
+      "rows": [
+        [
+          1,
+          "O101",
+          "Mouse",
+          "2",
+          "500",
+          "100000"
+        ],
+        [
+          3,
+          "O102",
+          "Keyboard",
+          "1",
+          "1200",
+          "120000"
+        ],
+        [
+          4,
+          "O103",
+          "Mouse",
+          "3",
+          "500",
+          "150000"
+        ],
+        [
+          6,
+          "O105",
+          "USB Cable",
+          "4",
+          "150",
+          "60000"
+        ]
+      ]
+    },
+    "dataflow_identity": {
+      "schema": "CREATE TABLE dataflow_identity(project_id VARCHAR PRIMARY KEY);",
+      "rows": [
+        [
+          "176d1995b5b9436d8accaa135b0ed302"
+        ]
+      ]
+    },
+    "quality_columns": {
+      "schema": "CREATE TABLE quality_columns(run_id VARCHAR, ordinal INTEGER, column_name VARCHAR, storage_type VARCHAR, missing BIGINT, distinct_values BIGINT);",
+      "rows": [
+        [
+          "5851e6f146ce4f8884c7a9845df46ac9",
+          0,
+          "Order ID",
+          "VARCHAR",
+          0,
+          4
+        ],
+        [
+          "5851e6f146ce4f8884c7a9845df46ac9",
+          1,
+          "Product",
+          "VARCHAR",
+          0,
+          3
+        ],
+        [
+          "5851e6f146ce4f8884c7a9845df46ac9",
+          2,
+          "Quantity",
+          "VARCHAR",
+          0,
+          4
+        ],
+        [
+          "5851e6f146ce4f8884c7a9845df46ac9",
+          3,
+          "Unit price",
+          "VARCHAR",
+          0,
+          3
+        ],
+        [
+          "5851e6f146ce4f8884c7a9845df46ac9",
+          4,
+          "Revenue paise",
+          "DECIMAL(6,0)",
+          0,
+          4
+        ]
+      ]
+    },
+    "review_events": {
+      "schema": "CREATE TABLE review_events(run_id VARCHAR, ordinal BIGINT, source_row BIGINT, step_id VARCHAR, code VARCHAR, reason VARCHAR, excluded BOOLEAN, column_name VARCHAR, related_row BIGINT, original_json VARCHAR, working_json VARCHAR);",
+      "rows": [
+        [
+          "5851e6f146ce4f8884c7a9845df46ac9",
+          0,
+          2,
+          "exact-repeats",
+          "duplicate",
+          "Exact duplicate of row 1.",
+          true,
+          null,
+          1,
+          "{\"Order ID\": \"O101\", \"Product\": \"Mouse\", \"Quantity\": \"2\", \"Unit price\": \"500\"}",
+          "{\"Order ID\": \"O101\", \"Product\": \"Mouse\", \"Quantity\": \"2\", \"Unit price\": \"500\"}"
+        ],
+        [
+          "5851e6f146ce4f8884c7a9845df46ac9",
+          1,
+          5,
+          "quantity-positive",
+          "invalid",
+          "Value is below minimum 1.",
+          true,
+          "Quantity",
+          null,
+          "{\"Order ID\": \"O104\", \"Product\": \"Keyboard\", \"Quantity\": \"-1\", \"Unit price\": \"1200\"}",
+          "{\"Order ID\": \"O104\", \"Product\": \"Keyboard\", \"Quantity\": \"-1\", \"Unit price\": \"1200\"}"
+        ]
+      ]
+    },
+    "row_outcomes": {
+      "schema": "CREATE TABLE row_outcomes(run_id VARCHAR, source_row BIGINT, status VARCHAR, flagged BOOLEAN, excluded_step VARCHAR);",
+      "rows": [
+        [
+          "5851e6f146ce4f8884c7a9845df46ac9",
+          1,
+          "accepted",
+          false,
+          null
+        ],
+        [
+          "5851e6f146ce4f8884c7a9845df46ac9",
+          2,
+          "excluded",
+          false,
+          "exact-repeats"
+        ],
+        [
+          "5851e6f146ce4f8884c7a9845df46ac9",
+          3,
+          "accepted",
+          false,
+          null
+        ],
+        [
+          "5851e6f146ce4f8884c7a9845df46ac9",
+          4,
+          "accepted",
+          false,
+          null
+        ],
+        [
+          "5851e6f146ce4f8884c7a9845df46ac9",
+          5,
+          "excluded",
+          false,
+          "quantity-positive"
+        ],
+        [
+          "5851e6f146ce4f8884c7a9845df46ac9",
+          6,
+          "accepted",
+          false,
+          null
+        ]
+      ]
+    },
+    "run_logs": {
+      "schema": "CREATE TABLE run_logs(run_id VARCHAR, ordinal INTEGER, step_id VARCHAR, operation VARCHAR, status VARCHAR, rows_in BIGINT, rows_out BIGINT, excluded BIGINT, flagged BIGINT, filtered BIGINT, elapsed_ms DOUBLE, notes VARCHAR);",
+      "rows": [
+        [
+          "5851e6f146ce4f8884c7a9845df46ac9",
+          0,
+          "exact-repeats",
+          "duplicates",
+          "completed",
+          6,
+          5,
+          1,
+          0,
+          0,
+          0.05930001498199999,
+          "[]"
+        ],
+        [
+          "5851e6f146ce4f8884c7a9845df46ac9",
+          1,
+          "product-names",
+          "transformation",
+          "completed",
+          5,
+          5,
+          0,
+          0,
+          0,
+          0.05639999289996922,
+          "[\"Cells changed: 2\"]"
+        ],
+        [
+          "5851e6f146ce4f8884c7a9845df46ac9",
+          2,
+          "quantity-type",
+          "validation",
+          "completed",
+          5,
+          5,
+          0,
+          0,
+          0,
+          0.0371999922208488,
+          "[]"
+        ],
+        [
+          "5851e6f146ce4f8884c7a9845df46ac9",
+          3,
+          "quantity-positive",
+          "validation",
+          "completed",
+          5,
+          4,
+          1,
+          0,
+          0,
+          0.0847000046633184,
+          "[]"
+        ],
+        [
+          "5851e6f146ce4f8884c7a9845df46ac9",
+          4,
+          "price-valid",
+          "validation",
+          "completed",
+          4,
+          4,
+          0,
+          0,
+          0,
+          0.04110002191737294,
+          "[]"
+        ],
+        [
+          "5851e6f146ce4f8884c7a9845df46ac9",
+          5,
+          "revenue",
+          "transformation",
+          "completed",
+          4,
+          4,
+          0,
+          0,
+          0,
+          0.12929999502375722,
+          "[]"
+        ]
+      ]
+    },
+    "runs": {
+      "schema": "CREATE TABLE runs(run_id VARCHAR PRIMARY KEY, \"name\" VARCHAR, version_no INTEGER, status VARCHAR, started_at VARCHAR, ended_at VARCHAR, \"source\" VARCHAR, input_count BIGINT, accepted BIGINT, excluded BIGINT, flagged BIGINT, \"error\" VARCHAR, columns_json VARCHAR, types_json VARCHAR, version_json VARCHAR, source_json VARCHAR);",
+      "rows": [
+        [
+          "5851e6f146ce4f8884c7a9845df46ac9",
+          "Baseline sales",
+          1,
+          "completed",
+          "2026-12-25T21:53:05+00:00",
+          "2026-12-25T21:53:05+00:00",
+          "sales.csv",
+          6,
+          4,
+          2,
+          0,
+          null,
+          "[\"Order ID\", \"Product\", \"Quantity\", \"Unit price\", \"Revenue paise\"]",
+          "[\"VARCHAR\", \"VARCHAR\", \"VARCHAR\", \"VARCHAR\", \"DECIMAL(6,0)\"]",
+          "{\"pipeline_id\": \"1e6829f1d9c74631a3853ed49a38de94\", \"version_id\": \"a66a1ca7112d4adaab991bec2462ded0\", \"name\": \"Baseline sales\", \"version_no\": 1, \"source_id\": \"45537c3b31bc4751b18688370e7e8d82\", \"steps\": [{\"step_id\": \"exact-repeats\", \"operation\": \"duplicates\", \"params\": {}, \"depends_on\": [], \"enabled\": true}, {\"step_id\": \"product-names\", \"operation\": \"transformation\", \"params\": {\"mode\": \"text\", \"columns\": [\"Product\"], \"operation\": \"map\", \"mapping\": {\"mouse\": \"Mouse\", \"keyboard\": \"Keyboard\", \"usb cable\": \"USB Cable\"}}, \"depends_on\": [\"exact-repeats\"], \"enabled\": true}, {\"step_id\": \"quantity-type\", \"operation\": \"validation\", \"params\": {\"column\": \"Quantity\", \"check\": \"type\", \"type\": \"Integer\", \"required\": true}, \"depends_on\": [\"product-names\"], \"enabled\": true}, {\"step_id\": \"quantity-positive\", \"operation\": \"validation\", \"params\": {\"column\": \"Quantity\", \"check\": \"range\", \"min\": \"1\", \"required\": true}, \"depends_on\": [\"quantity-type\"], \"enabled\": true}, {\"step_id\": \"price-valid\", \"operation\": \"validation\", \"params\": {\"column\": \"Unit price\", \"check\": \"range\", \"min\": \"0\", \"required\": true}, \"depends_on\": [\"quantity-positive\"], \"enabled\": true}, {\"step_id\": \"revenue\", \"operation\": \"transformation\", \"params\": {\"mode\": \"derive\", \"new_column\": \"Revenue paise\", \"left\": \"Quantity\", \"right\": \"Unit price\", \"operator\": \"multiply\", \"factor\": \"100\", \"type\": \"Integer\"}, \"depends_on\": [\"price-valid\"], \"enabled\": true}], \"created_at\": \"2026-12-25T21:53:05+00:00\", \"positions\": {}, \"source_revision\": {\"source_id\": \"45537c3b31bc4751b18688370e7e8d82\", \"path\": \"sales.csv\", \"options\": {\"encoding\": \"utf-8-sig\", \"delimiter\": \",\", \"header_row\": 1, \"sheet\": null, \"table\": null}, \"fingerprint\": \"1f7649026274dc3b0b695c4efdafcac2db33287ef037a29c7def1ffa738c903b\", \"columns\": [\"Order ID\", \"Product\", \"Quantity\", \"Unit price\"], \"overrides\": {}}}",
+          "{\"source_id\": \"45537c3b31bc4751b18688370e7e8d82\", \"path\": \"sales.csv\", \"options\": {\"encoding\": \"utf-8-sig\", \"delimiter\": \",\", \"header_row\": 1, \"sheet\": null, \"table\": null}, \"fingerprint\": \"1f7649026274dc3b0b695c4efdafcac2db33287ef037a29c7def1ffa738c903b\", \"columns\": [\"Order ID\", \"Product\", \"Quantity\", \"Unit price\"], \"overrides\": {}}"
+        ]
+      ]
+    }
+  }
+}

@@ -203,4 +203,6 @@ def test_packaged_acceptance_contract(qapp, tmp_path):
     assert release_check(qapp, report) == 0, report.read_text(encoding="utf-8")
     data = json.loads(report.read_text(encoding="utf-8"))
     assert data["status"] == "passed"
-    assert set(data["checks"]) == {"sales", "attendance", "exports", "join", "schedule", "ui"}
+    assert set(data["checks"]) == {
+        "sales", "attendance", "exports", "join", "schedule", "ui", "bulk_import", "sql_workspace",
+    }

@@ -21,7 +21,9 @@ results, or return to **Overview** and choose **Review excluded rows**.
 1. In **Projects**, create a workspace or open an existing `project.sqlite`.
    The default parent folder is `Documents\DataFlow`.
 2. In **Import data**, preview and save a CSV, XLSX, flat JSON, Parquet, or SQLite
-   source. Keep external source files available at their saved paths.
+   source. Use **Bulk import** to append CSV and Excel files into a reusable
+   managed source with column mappings and row origins. Keep external source
+   files available at their saved paths.
 3. In **Data profile**, scan a source for missing values, duplicates, and type
    conflicts. In **Dataset joins**, combine two saved sources by matching keys.
 4. In **Pipelines**, preview your rules and save a version. Run it from
@@ -29,6 +31,8 @@ results, or return to **Overview** and choose **Review excluded rows**.
 5. Inspect accepted rows, review records, and step logs in **Run history**.
    **Dashboard** summarizes accepted rows. **Reports & exports** saves data as
    CSV, XLSX, or Parquet, and quality reports as HTML.
+6. Use **SQL Workspace** to select saved sources and completed runs, write
+   read-only SELECT queries, save queries and export their bounded results.
 
 See the [user guide](docs/user_guide.md) for supported inputs, source versioning,
 scheduling, exports, and recovery.

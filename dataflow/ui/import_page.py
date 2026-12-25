@@ -4,6 +4,7 @@ from pathlib import Path
 
 from PySide6.QtWidgets import (
     QComboBox,
+    QDialog,
     QFileDialog,
     QFormLayout,
     QHBoxLayout,
@@ -12,11 +13,13 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from dataflow.engine.bulk_import import bulk_manifest
 from dataflow.engine.excel_reader import list_sheets
 from dataflow.engine.extra_readers import list_tables
 from dataflow.engine.profiling import suggest_type
 from dataflow.engine.readers import ReaderError, ReadOptions, fingerprint, preview_dataset
 from dataflow.storage.sources import SourceStore
+from dataflow.ui.bulk_import_dialog import BulkImportDialog
 from dataflow.ui.data_widgets import DataPage, data_table, fill_table
 from dataflow.ui.pages import PAGES, action, card, fields, label, make_button
 from dataflow.ui.projects import OPERATION_ERRORS
@@ -43,6 +46,7 @@ class ImportPage(DataPage):
         self.preview_key = None
         self.source_id = None
         self.loading = False
+        self.bulk_dialog = None
         self.back = action("Go to projects", "back_import", "projects", navigate)
         settings = card()
         layout = QVBoxLayout(settings)
@@ -63,6 +67,8 @@ class ImportPage(DataPage):
         path_row.addWidget(self.path, 1)
         self.browse = make_button("Browse…", "browseSource", self._browse)
         path_row.addWidget(self.browse)
+        self.bulk_button = make_button("Bulk import…", "bulkImport", self._open_bulk)
+        path_row.addWidget(self.bulk_button)
         form.addRow("File", path_row)
         self.encoding = QComboBox()
         self.encoding.addItems(["utf-8-sig", "utf-8", "cp1252", "latin-1", "utf-16"])
@@ -97,7 +103,8 @@ class ImportPage(DataPage):
         self.profile_button = make_button(
             "Go to data profile", "goProfile", lambda: open_profile(self.source_id)
         )
-        for button in (self.preview_button, self.save_button, self.profile_button):
+        self.origins_button = make_button("Batch origins", "bulkOrigins", self._show_origins)
+        for button in (self.preview_button, self.save_button, self.profile_button, self.origins_button):
             buttons.addWidget(button)
         buttons.addStretch()
         buttons.addWidget(self.back)
@@ -120,6 +127,51 @@ class ImportPage(DataPage):
             control.currentIndexChanged.connect(self._invalidate)
         self.header.valueChanged.connect(self._invalidate)
         self.set_project(None)
+
+    @property
+    def busy(self):
+        return super().busy or self.bulk_dialog is not None
+
+    def _open_bulk(self):
+        if self.busy or not self.project:
+            return
+        dialog = self.bulk_dialog = BulkImportDialog(self.project, self)
+
+        def finished(_):
+            self.bulk_dialog = None
+            if dialog.published_source:
+                source = dialog.published_source
+                self.refresh_sources(source.source_id)
+                self._select_saved()
+                self.notice.setText(f"Combined source saved: {source.title}. Preview or open Data profile.")
+            dialog.deleteLater()
+            self.update_controls()
+
+        dialog.finished.connect(finished)
+        self.update_controls()
+        dialog.open()
+
+    def _show_origins(self):
+        try:
+            manifest = bulk_manifest(self.project, self.source_id)
+        except (ValueError, *OPERATION_ERRORS) as exc:
+            self.notice.setText(str(exc))
+            return
+        if not manifest:
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Batch row origins")
+        dialog.resize(760, 410)
+        layout = QVBoxLayout(dialog)
+        layout.addWidget(label("Combined data rows map to the input's logical data rows.", "cardText", True))
+        table = data_table("bulkOriginTable", 260)
+        rows = [(entry["path"], entry["options"]["sheet"] or "—", entry["first_row"],
+                 entry["first_row"] + entry["row_count"] - 1 if entry["row_count"] else "—",
+                 entry["row_count"]) for entry in manifest["inputs"]]
+        fill_table(table, ("Input file", "Sheet", "First output row", "Last output row", "Rows"), rows)
+        layout.addWidget(table)
+        layout.addWidget(make_button("Close", "closeBulkOrigins", dialog.accept))
+        dialog.exec()
 
     def set_project(self, project):
         if self.project and project and self.project.project_id == project.project_id:
@@ -311,7 +363,7 @@ class ImportPage(DataPage):
         suffix = Path(self.path.text().strip()).suffix.lower()
         sections = suffix in (".xlsx", ".sqlite", ".sqlite3", ".db")
         self.back.setVisible(not self.project)
-        for control in (self.sources, self.path, self.browse, self.header):
+        for control in (self.sources, self.path, self.browse, self.header, self.bulk_button):
             control.setEnabled(enabled)
         self.header.setEnabled(enabled and suffix in (".csv", ".xlsx"))
         self.encoding.setEnabled(enabled and suffix == ".csv")
@@ -321,3 +373,9 @@ class ImportPage(DataPage):
         self.preview_button.setEnabled(enabled and bool(self.path.text().strip()))
         self.save_button.setEnabled(enabled and self.preview is not None)
         self.profile_button.setEnabled(enabled and bool(self.saved))
+        try:
+            has_origins = bool(self.project and self.source_id and bulk_manifest(self.project, self.source_id))
+        except (ValueError, *OPERATION_ERRORS):
+            has_origins = False
+        self.origins_button.setVisible(has_origins)
+        self.origins_button.setEnabled(enabled and has_origins)

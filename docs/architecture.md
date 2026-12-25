@@ -106,3 +106,20 @@ datasets. Joins are conservative one-to-one operations published as saved
 sources. Exact scans, joins and the engine require memory proportional to the
 data. Schedules require the app and laptop to be running. No cloud service,
 multi-user collaboration or distributed ETL is implemented.
+
+## Phase 1 extensions
+
+Bulk import reuses the common input readers and registers an appended dataset
+as a project-local CSV. `import_batches` in project SQLite records its digest,
+selected input revisions, column mappings and contiguous row-origin ranges.
+Each input revision identity incorporates the source path, fingerprint and
+read options. Publication uses the project execution lease and a transaction
+that records the source and batch together. A staged file is verified before
+registration and an identical retry reuses the original batch.
+
+SQL Workspace materializes selected raw source or completed snapshot data into
+an isolated in-memory DuckDB session. It checks the statement type before
+execution, disables external access and extension loading, and uses bounded
+input/results and a cooperative deadline. Its `sql_queries` metadata table
+stores named queries, selected dataset identifiers and execution history. The
+actual project databases remain outside the user query connection.
