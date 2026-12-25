@@ -330,7 +330,9 @@ class ImportPage(DataPage):
             suffix = f"  |  {extra} more in Data profile" if extra else ""
             self.types.setText("Sample type suggestions: " + "  |  ".join(suggestions) + suffix)
             self.notice.setText(
-                "Preview ready. Save source to make it available for full profiling."
+                "Source revision differs. Review SchemaGuard before saving changes."
+                if any(s.source_id == self.source_id and (s.fingerprint != self.digest or s.columns != self.preview.columns) for s in self.saved)
+                else "Preview ready. Save source to make it available for full profiling."
             )
 
         self.run_task(lambda: inspect_source(path, options), ready, "Reading source preview…")

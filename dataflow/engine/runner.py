@@ -19,7 +19,7 @@ def execute(project, version_id, *, is_cancelled=None, on_step=None, on_started=
 
 
 def execute_locked(project, version_id, *, is_cancelled=None, on_step=None, on_started=None,
-                   on_publishing=None):
+                   on_publishing=None, source_override=None):
     version = next(
         (v for v in PipelineStore(project).list_versions() if v.version_id == version_id), None
     )
@@ -28,7 +28,7 @@ def execute_locked(project, version_id, *, is_cancelled=None, on_step=None, on_s
     registered = next(
         (s for s in SourceStore(project).list_sources() if s.source_id == version.source_id), None
     )
-    source = version.input_source(registered)
+    source = source_override or version.input_source(registered)
     if source is None:
         raise ProjectError("The saved pipeline source is unavailable.")
     store = AnalyticsStore(project)

@@ -13,7 +13,7 @@ Python runtime.
 
 On **Overview**, choose **Try sample project**. DataFlow creates a local sales
 workspace and opens **Run history**. The sample produces six input rows, four
-accepted rows, and two exclusions. Open the run in **Dashboard** to explore the
+accepted rows, and two exclusions. Open the run in **Analytics Studio** to explore the
 results, or return to **Overview** and choose **Review excluded rows**.
 
 ## Work with your own data
@@ -27,12 +27,26 @@ results, or return to **Overview** and choose **Review excluded rows**.
 3. In **Data profile**, scan a source for missing values, duplicates, and type
    conflicts. In **Dataset joins**, combine two saved sources by matching keys.
 4. In **Pipelines**, preview your rules and save a version. Run it from
-   **Run history**, or assign a start time in **Schedules** and leave DataFlow open.
+   **Run history**, or assign a start time in **Automation** and run DataFlow or its headless worker.
 5. Inspect accepted rows, review records, and step logs in **Run history**.
-   **Dashboard** summarizes accepted rows. **Reports & exports** saves data as
-   CSV, XLSX, or Parquet, and quality reports as HTML.
+   **Analytics Studio** summarizes accepted rows. **Reports & exports** saves data as
+   CSV, XLSX, or Parquet, and quality reports as HTML or PDF.
 6. Use **SQL Workspace** to select saved sources and completed runs, write
    read-only SELECT queries, save queries and export their bounded results.
+7. Use **SchemaGuard** to compare a candidate source schema with a saved source
+   and see pipeline and schedule impact. The **Data Quality assistant** in
+   Data profile scores completeness, type validity and exact-row uniqueness
+   and lets you review suggested rules in a new pipeline draft.
+8. Use **DataTime** to capture source revisions, compare datasets and restore a
+   revision or completed result as a new source. **Data Lineage** traces run
+   rows through inputs, processing changes and recorded exports.
+9. Open **Pipeline Studio** to build multi-source workflows with rules, joins,
+   append nodes and managed outputs. Use **Data Connect** to inspect PostgreSQL,
+   SQLite and DuckDB databases, extract snapshots and publish datasets.
+10. Save filtered dashboards in **Analytics Studio**, with KPI cards, charts,
+    drill-down and report export. Use **Automation** to watch incoming files
+    or folders, retry eligible failures and schedule reports. Run the optional
+    headless worker when the desktop window is closed.
 
 See the [user guide](docs/user_guide.md) for supported inputs, source versioning,
 scheduling, exports, and recovery.
@@ -86,7 +100,7 @@ folder or pass `-StagingRoot` to `build-release.ps1`.
 | `dataflow/ui/` | PySide6 desktop pages and dialogs |
 | `dataflow/engine/` | Readers, profiling, rules, pipeline execution, and scheduling |
 | `dataflow/storage/` | SQLite project metadata and DuckDB run results |
-| `dataflow/reports/` | Dataset exports and HTML quality reports |
+| `dataflow/reports/` | Dataset exports and HTML/PDF quality and analytics reports |
 | `samples/`, `tests/` | Synthetic inputs and automated checks |
 
 For implementation details, see the [architecture](docs/architecture.md),

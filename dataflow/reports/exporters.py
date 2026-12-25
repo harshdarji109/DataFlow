@@ -72,7 +72,15 @@ def protect_destination(project, destination):
     sources.extend(v.source_revision for v in PipelineStore(project).list_versions() if v.source_revision)
     if any(source.path.resolve() == target for source in sources):
         raise ProjectError("Export cannot replace a registered input file.")
+    from dataflow.storage.workflows import WorkflowStore
+    if any((project.workspace / n.params["revision"]["path"]).resolve() == target
+           for v in WorkflowStore(project).list_versions() for n in v.nodes if n.kind == "source" and n.params.get("revision")):
+        raise ProjectError("Export cannot replace a pinned workflow input file.")
     with _connect(project.database_path, mode="ro") as db:
+        if db.execute("SELECT 1 FROM sqlite_master WHERE name='trigger_events'").fetchone() and any((project.workspace / row[0]).resolve() == target for row in db.execute("SELECT path FROM trigger_events")):
+            raise ProjectError("Export cannot replace an original automation input file.")
+        if db.execute("SELECT 1 FROM sqlite_master WHERE name='managed_revisions'").fetchone() and any((project.workspace / row[0]).resolve() == target for row in db.execute("SELECT managed_path FROM managed_revisions")):
+            raise ProjectError("Export cannot replace a managed source revision.")
         if db.execute("SELECT 1 FROM sqlite_master WHERE name='import_batches'").fetchone():
             for (payload,) in db.execute("SELECT manifest_json FROM import_batches"):
                 for entry in json.loads(payload)["inputs"]:
@@ -166,7 +174,11 @@ def export_run(store, run_id, destination, *, kind="clean", overwrite=False):
                 writer.writerow(headers)
                 writer.writerows(rows)
 
-    return atomic_output(destination, write, overwrite=overwrite)
+    output = atomic_output(destination, write, overwrite=overwrite)
+    from dataflow.storage.lineage import record_export
+
+    record_export(store, run_id, kind, output)
+    return output
 
 
 def export_query(project, result, destination, *, overwrite=False):

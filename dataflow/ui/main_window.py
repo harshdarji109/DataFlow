@@ -24,10 +24,13 @@ from dataflow.engine.readers import ReadOptions, fingerprint, preview_dataset
 from dataflow.storage.metadata import ProjectStore
 from dataflow.storage.pipelines import PipelineStore
 from dataflow.storage.sources import SourceStore
+from dataflow.ui.connection_page import ConnectionPage
 from dataflow.ui.dashboard import DashboardPage
+from dataflow.ui.datatime_page import DataTimePage
 from dataflow.ui.icons import icon
 from dataflow.ui.import_page import ImportPage
 from dataflow.ui.join_page import JoinPage
+from dataflow.ui.lineage_page import LineagePage
 from dataflow.ui.overview import OverviewPage
 from dataflow.ui.pages import PAGES
 from dataflow.ui.pipeline_page import PipelinePage
@@ -36,19 +39,26 @@ from dataflow.ui.projects import ProjectsPage
 from dataflow.ui.reports_page import ReportsPage
 from dataflow.ui.run_history import RunHistoryPage
 from dataflow.ui.schedule_page import SchedulePage
+from dataflow.ui.schema_guard_page import SchemaGuardPage
 from dataflow.ui.sql_page import SqlPage
 from dataflow.ui.theme import STYLESHEET
+from dataflow.ui.workflow_page import WorkflowPage
 
 NAV_GROUPS = (
-    ("Workspace", ("overview", "projects")),
-    ("Prepare", ("import", "profile", "joins", "pipelines")),
+    ("Workspace", ("overview", "projects", "datatime")),
+    ("Prepare", ("import", "connections", "profile", "schema_guard", "joins", "pipelines", "workflow")),
     ("Run", ("history", "schedules")),
-    ("Analyze", ("dashboard", "sql", "reports")),
+    ("Analyze", ("dashboard", "sql", "lineage", "reports")),
 )
 NAV_SECTIONS = {key: group for group, keys in NAV_GROUPS for key in keys}
 DATA_PAGES = (
     "import",
+    "connections",
+    "workflow",
     "profile",
+    "schema_guard",
+    "datatime",
+    "lineage",
     "joins",
     "pipelines",
     "history",
@@ -118,7 +128,7 @@ class MainWindow(QMainWindow):
     def _make_sidebar(self):
         sidebar = QFrame()
         sidebar.setObjectName("sidebar")
-        sidebar.setFixedWidth(216)
+        sidebar.setMinimumWidth(200)
         layout = QVBoxLayout(sidebar)
         layout.setContentsMargins(16, 20, 16, 16)
         layout.setSpacing(4)
@@ -160,7 +170,15 @@ class MainWindow(QMainWindow):
             layout.addSpacing(8)
 
         layout.addStretch()
-        return sidebar
+        scroll = QScrollArea()
+        scroll.setObjectName("sidebarScroll")
+        scroll.setFixedWidth(216)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setWidget(sidebar)
+        scroll.viewport().setStyleSheet("background: #1b2634;")
+        return scroll
 
     def _make_workspace(self):
         workspace = QWidget()
@@ -203,8 +221,13 @@ class MainWindow(QMainWindow):
             "projects": ProjectsPage(
                 self.store, self.default_workspace, self.navigate, self.set_active_project
             ),
+            "connections": ConnectionPage(),
+            "workflow": WorkflowPage(),
             "import": ImportPage(self.navigate, self.open_source_profile),
-            "profile": ProfilePage(self.navigate),
+            "profile": ProfilePage(self.navigate, self.open_quality_draft),
+            "schema_guard": SchemaGuardPage(),
+            "datatime": DataTimePage(),
+            "lineage": LineagePage(),
             "joins": JoinPage(self.navigate),
             "pipelines": PipelinePage(self.navigate, self.start_pipeline),
             "history": RunHistoryPage(
@@ -320,6 +343,11 @@ class MainWindow(QMainWindow):
             if index >= 0:
                 page.saved.setCurrentIndex(index)
 
+    def open_quality_draft(self, source_id, steps):
+        self.navigate("pipelines")
+        if not self._pages["pipelines"].busy:
+            self._pages["pipelines"].load_quality_draft(source_id, steps)
+
     def try_sample(self, _=None):
         if self.active_project or any(self._pages[key].busy for key in DATA_PAGES):
             return
@@ -356,14 +384,14 @@ class MainWindow(QMainWindow):
         if self.current_page == "overview":
             self._pages["overview"].refresh()
 
-    def _schedule_changed(self, finished):
+    def _schedule_changed(self, finished, notify=True, work_done=True):
         history = self._pages["history"]
-        if finished and not history.busy:
+        if finished and work_done and not history.busy:
             history.refresh_sources()
-        if finished:
+        if finished and work_done:
             self._refresh_overview()
         history.update_controls()
-        self.statusBar().showMessage(
-            "Scheduled execution finished." if finished else "Scheduled execution in progress.",
-            5000,
-        )
+        if notify:
+            self.statusBar().showMessage(
+                "Scheduled execution finished." if finished else "Scheduled execution in progress.", 5000
+            )

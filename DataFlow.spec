@@ -1,16 +1,19 @@
 # -*- mode: python ; coding: utf-8 -*-
 # Windows one-directory distribution; build with the project's Python 3.13 venv.
 from pathlib import Path
+from PyInstaller.utils.hooks import collect_all
+
+pg_data, pg_bins, pg_hidden = collect_all("psycopg_binary")
 
 root = Path(SPECPATH)
 a = Analysis(
     [str(root / "main.py")],
     pathex=[str(root)],
-    binaries=[],
+    binaries=pg_bins,
     datas=[(str(root / "dataflow" / "ui" / "styles.qss"), "dataflow/ui"),
            (str(root / "dataflow" / "ui" / "controls"), "dataflow/ui/controls"),
-           (str(root / "samples"), "samples")],
-    hiddenimports=["duckdb", "_duckdb", "openpyxl", "networkx", "PySide6.QtPrintSupport"],
+           (str(root / "samples"), "samples")] + pg_data,
+    hiddenimports=["duckdb", "_duckdb", "openpyxl", "networkx", "PySide6.QtPrintSupport", "psycopg"] + pg_hidden,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

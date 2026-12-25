@@ -188,6 +188,16 @@ class PipelinePage(DataPage):
         self.dirty = True
         self._render()
 
+    def load_quality_draft(self, source_id, steps):
+        self._new()
+        self.loading = True
+        self.source.setCurrentIndex(self.source.findData(source_id))
+        self.name.setText("Quality assistant draft")
+        self.steps = list(steps)
+        self.loading = False
+        self.dirty = True
+        self._render()
+
     def _load_version(self):
         if self.loading:
             return

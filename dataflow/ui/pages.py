@@ -35,18 +35,23 @@ PAGES = {
         "Inspect missing values, duplicates, and column types",
     ),
     "joins": PageInfo("Dataset joins", "Match two saved sources and inspect key conflicts"),
+    "schema_guard": PageInfo("SchemaGuard", "Compare source revisions and identify affected pipelines"),
+    "datatime": PageInfo("DataTime", "Capture, compare and restore historical datasets"),
+    "lineage": PageInfo("Data Lineage", "Trace run records to source rows and transformation history"),
     "pipelines": PageInfo(
         "Pipelines",
         "Build and save rules to clean, validate, and transform a source",
     ),
+    "workflow": PageInfo("Pipeline Studio", "Connect independent sources, rules, joins, append nodes and outputs"),
+    "connections": PageInfo("Data Connect", "Browse databases, extract snapshots and publish datasets"),
     "history": PageInfo(
         "Run history",
         "Run a saved pipeline and inspect its step log, accepted rows, and exclusions",
     ),
-    "schedules": PageInfo("Schedules", "Set run times for saved pipelines and check past executions"),
+    "schedules": PageInfo("Automation", "Schedule runs and process stable incoming files"),
     "dashboard": PageInfo(
-        "Dashboard",
-        "Group, filter, and summarize accepted rows from a completed run",
+        "Analytics Studio",
+        "Save dashboards, filter, chart and drill into datasets and completed runs",
     ),
     "sql": PageInfo("SQL Workspace", "Query saved sources and completed results with read-only SQL"),
     "reports": PageInfo(

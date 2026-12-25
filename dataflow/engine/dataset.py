@@ -63,7 +63,7 @@ def load_dataset(path, options=DEFAULT_OPTIONS, *, expected_fingerprint=None, ex
     if expected_fingerprint is not None and before != expected_fingerprint:
         raise ReaderError(
             "Source changed. Restore the expected file, or save the updated source "
-            "and use a pipeline version configured for it."
+            "and use a pipeline version configured for it. Open SchemaGuard to inspect changes."
         )
     with open_dataset(path, options) as (columns, records):
         if expected_columns is not None and tuple(expected_columns) != columns:

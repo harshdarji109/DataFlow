@@ -205,4 +205,7 @@ def test_packaged_acceptance_contract(qapp, tmp_path):
     assert data["status"] == "passed"
     assert set(data["checks"]) == {
         "sales", "attendance", "exports", "join", "schedule", "ui", "bulk_import", "sql_workspace",
+        "schema_guard", "data_quality",
+        "datatime", "data_lineage", "workflow", "database_connectors",
+        "dashboards", "file_automation", "pdf_reports",
     }

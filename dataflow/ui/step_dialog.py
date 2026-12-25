@@ -35,7 +35,7 @@ SPECS = {
         {},
         [
             ("columns", "Selected columns", "multi", None),
-            ("action", "Action", "choice", ("keep", "replace", "exclude")),
+            ("action", "Action", "choice", ("keep", "replace", "exclude", "median", "mode")),
             ("value", "Replacement", "optional", ""),
         ],
     ),
@@ -71,6 +71,17 @@ SPECS = {
         {"check": "allowed"},
         [("values", "Allowed values (one per line)", "lines", "")],
     ),
+    "Compare columns": ("validation", {"check": "compare"}, [
+        ("other_column", "Other column", "column", None),
+        ("comparison", "Comparison", "choice", ("eq", "lt", "lte", "gt", "gte")),
+        ("comparison_type", "Compare as", "choice", ("Number", "Date", "Text")),
+        ("date_format", "Date format", "choice", ("", *DATE_FORMATS)),
+    ]),
+    "Validate product": ("validation", {"check": "product"}, [
+        ("left", "Left operand", "column", None),
+        ("right", "Right operand", "column", None),
+        ("tolerance", "Absolute tolerance", "text", "0"),
+    ]),
     "Text standardization": (
         "transformation",
         {"mode": "text"},

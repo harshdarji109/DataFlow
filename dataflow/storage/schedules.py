@@ -25,23 +25,27 @@ class Schedule:
 
 
 class ScheduleStore:
-    def __init__(self, project):
+    def __init__(self, project, *, workflow=False):
         self.project = project
+        self.workflow = workflow
+        self.table = "workflow_schedules" if workflow else "schedules"
+        self.occurrences = "workflow_schedule_occurrences" if workflow else "schedule_occurrences"
+        self.target_table = "workflow_versions" if workflow else "pipeline_versions"
         self.sources = SourceStore(project)
 
     def _schema(self, db):
-        db.execute("""CREATE TABLE IF NOT EXISTS schedules (schedule_id TEXT PRIMARY KEY,
-            version_id TEXT NOT NULL REFERENCES pipeline_versions(version_id), next_at TEXT NOT NULL,
+        db.execute(f"""CREATE TABLE IF NOT EXISTS {self.table} (schedule_id TEXT PRIMARY KEY,
+            version_id TEXT NOT NULL REFERENCES {self.target_table}(version_id), next_at TEXT NOT NULL,
             interval_minutes INTEGER NOT NULL, enabled INTEGER NOT NULL)""")
-        db.execute("""CREATE TABLE IF NOT EXISTS schedule_occurrences (occurrence_id TEXT PRIMARY KEY,
-            schedule_id TEXT NOT NULL REFERENCES schedules(schedule_id), due_at TEXT NOT NULL,
+        db.execute(f"""CREATE TABLE IF NOT EXISTS {self.occurrences} (occurrence_id TEXT PRIMARY KEY,
+            schedule_id TEXT NOT NULL REFERENCES {self.table}(schedule_id), due_at TEXT NOT NULL,
             started_at TEXT NOT NULL, status TEXT NOT NULL, run_id TEXT, detail TEXT,
             UNIQUE(schedule_id,due_at))""")
 
     def _exists(self, db):
         return bool(
             db.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='schedules'"
+                f"SELECT 1 FROM sqlite_master WHERE type='table' AND name='{self.table}'"
             ).fetchone()
         )
 
@@ -52,20 +56,25 @@ class ScheduleStore:
                 return []
             return [
                 Schedule(r[0], r[1], r[2], r[3], bool(r[4]))
-                for r in db.execute("SELECT * FROM schedules ORDER BY next_at, schedule_id")
+                for r in db.execute(f"SELECT * FROM {self.table} ORDER BY next_at, schedule_id")
             ]
 
-    def save(self, version_id, start, interval_minutes=0):
-        if not any(v.version_id == version_id for v in PipelineStore(self.project).list_versions()):
+    def save(self, version_id, start, interval_minutes=0, *, report_format=""):
+        from dataflow.storage.workflows import WorkflowStore
+
+        versions = WorkflowStore(self.project) if self.workflow else PipelineStore(self.project)
+        if not any(v.version_id == version_id for v in versions.list_versions()):
             raise ProjectError("Select a saved pipeline version.")
         if not isinstance(interval_minutes, int) or not 0 <= interval_minutes <= 525600:
             raise ValueError("Interval must be 0 (once) or 1–525600 minutes.")
+        if report_format not in ("", "html", "pdf"):
+            raise ValueError("Choose HTML or PDF for scheduled reports.")
         schedule = Schedule(uuid4().hex, version_id, utc_text(start), interval_minutes, True)
         with _connect(self.project.database_path) as db:
             self.sources._verify(db, write=True)
             self._schema(db)
             db.execute(
-                "INSERT INTO schedules VALUES (?,?,?,?,?)",
+                f"INSERT INTO {self.table} VALUES (?,?,?,?,?)",
                 (
                     schedule.schedule_id,
                     schedule.version_id,
@@ -74,7 +83,18 @@ class ScheduleStore:
                     1,
                 ),
             )
+            if report_format:
+                db.execute("CREATE TABLE IF NOT EXISTS scheduled_report_options (schedule_id TEXT PRIMARY KEY, format TEXT NOT NULL)")
+                db.execute("INSERT INTO scheduled_report_options VALUES (?,?)", (schedule.schedule_id, report_format))
         return schedule
+
+    def report_format(self, occurrence):
+        with _connect(self.project.database_path, mode="ro") as db:
+            self.sources._verify(db)
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE name='scheduled_report_options'").fetchone():
+                return ""
+            row = db.execute(f"SELECT r.format FROM scheduled_report_options r JOIN {self.occurrences} o USING(schedule_id) WHERE o.occurrence_id=?", (occurrence,)).fetchone()
+            return row[0] if row else ""
 
     def set_enabled(self, schedule_id, enabled):
         with _connect(self.project.database_path) as db:
@@ -83,7 +103,7 @@ class ScheduleStore:
                 raise ProjectError("Schedule not found.")
             if enabled:
                 row = db.execute(
-                    "SELECT interval_minutes,next_at FROM schedules WHERE schedule_id=?",
+                    f"SELECT interval_minutes,next_at FROM {self.table} WHERE schedule_id=?",
                     (schedule_id,),
                 ).fetchone()
                 if row is None:
@@ -91,14 +111,15 @@ class ScheduleStore:
                 if (
                     row[0] == 0
                     and db.execute(
-                        "SELECT 1 FROM schedule_occurrences WHERE schedule_id=?", (schedule_id,)
+                        f"SELECT 1 FROM {self.occurrences} WHERE schedule_id=?", (schedule_id,)
                     ).fetchone()
                 ):
                     raise ProjectError(
                         "This one-time schedule has already fired. Create a new schedule."
                     )
             db.execute(
-                "UPDATE schedules SET enabled=? WHERE schedule_id=?", (int(enabled), schedule_id)
+                f"UPDATE {self.table} SET enabled=? WHERE schedule_id=?",
+                (int(enabled), schedule_id),
             )
 
     def claim_due(self, now):
@@ -109,7 +130,7 @@ class ScheduleStore:
                 return None
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
-                "SELECT * FROM schedules WHERE enabled=1 AND next_at<=? ORDER BY next_at,schedule_id LIMIT 1",
+                f"SELECT * FROM {self.table} WHERE enabled=1 AND next_at<=? ORDER BY next_at,schedule_id LIMIT 1",
                 (utc_text(now),),
             ).fetchone()
             if row is None:
@@ -121,12 +142,13 @@ class ScheduleStore:
                 delta = timedelta(minutes=interval)
                 next_at = start + (int((now - start) // delta) + 1) * delta
                 db.execute(
-                    "UPDATE schedules SET next_at=? WHERE schedule_id=?", (utc_text(next_at), sid)
+                    f"UPDATE {self.table} SET next_at=? WHERE schedule_id=?",
+                    (utc_text(next_at), sid),
                 )
             else:
-                db.execute("UPDATE schedules SET enabled=0 WHERE schedule_id=?", (sid,))
+                db.execute(f"UPDATE {self.table} SET enabled=0 WHERE schedule_id=?", (sid,))
             db.execute(
-                "INSERT INTO schedule_occurrences VALUES (?,?,?,?,?,?,?)",
+                f"INSERT INTO {self.occurrences} VALUES (?,?,?,?,?,?,?)",
                 (occurrence, sid, due, utc_text(now), "running", None, None),
             )
             return occurrence, version
@@ -135,7 +157,7 @@ class ScheduleStore:
         with _connect(self.project.database_path) as db:
             self.sources._verify(db)
             db.execute(
-                "UPDATE schedule_occurrences SET status=?,run_id=?,detail=? WHERE occurrence_id=? AND status='running'",
+                f"UPDATE {self.occurrences} SET status=?,run_id=COALESCE(?,run_id),detail=? WHERE occurrence_id=? AND status='running'",
                 (status, run_id, detail, occurrence),
             )
 
@@ -143,7 +165,7 @@ class ScheduleStore:
         with _connect(self.project.database_path) as db:
             self.sources._verify(db)
             db.execute(
-                "UPDATE schedule_occurrences SET run_id=? WHERE occurrence_id=? AND status='running'",
+                f"UPDATE {self.occurrences} SET run_id=? WHERE occurrence_id=? AND status='running'",
                 (run_id, occurrence),
             )
 
@@ -153,10 +175,22 @@ class ScheduleStore:
             if not self._exists(db):
                 return 0
             rows = db.execute(
-                "SELECT occurrence_id,run_id FROM schedule_occurrences WHERE status='running'"
+                f"SELECT occurrence_id,run_id FROM {self.occurrences} WHERE status='running'"
             ).fetchall()
             for occurrence, run_id in rows:
                 run = runs.get(run_id)
+                if self.workflow:
+                    status = run["status"] if run else "failed"
+                    detail = (
+                        run["error"]
+                        if run
+                        else "Interrupted before a run was recorded; no automatic retry."
+                    )
+                    db.execute(
+                        f"UPDATE {self.occurrences} SET status=?,detail=? WHERE occurrence_id=?",
+                        (status, detail, occurrence),
+                    )
+                    continue
                 status = (
                     run.status
                     if run and run.status in ("completed", "failed", "cancelled")
@@ -168,7 +202,7 @@ class ScheduleStore:
                     else "Interrupted before a run was recorded; no automatic retry."
                 )
                 db.execute(
-                    "UPDATE schedule_occurrences SET status=?,detail=? WHERE occurrence_id=?",
+                    f"UPDATE {self.occurrences} SET status=?,detail=? WHERE occurrence_id=?",
                     (status, detail, occurrence),
                 )
             return len(rows)
@@ -181,6 +215,6 @@ class ScheduleStore:
             return [
                 tuple(r)
                 for r in db.execute(
-                    "SELECT started_at,status,run_id,detail,schedule_id,due_at FROM schedule_occurrences ORDER BY started_at DESC, occurrence_id DESC"
+                    f"SELECT started_at,status,run_id,detail,schedule_id,due_at FROM {self.occurrences} ORDER BY started_at DESC, occurrence_id DESC"
                 )
             ]

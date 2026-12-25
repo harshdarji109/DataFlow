@@ -101,33 +101,39 @@ def suggest_type(values):
 
 def profile_dataset(path, options=DEFAULT_OPTIONS, overrides=None):
     """Scan every row, report exact duplicate and distinct counts, and bounded examples."""
-    overrides = overrides or {}
     with open_dataset(path, options) as (columns, records):
-        unknown = set(overrides) - set(columns)
-        if unknown:
-            raise ReaderError(f"Saved type settings reference missing columns: {', '.join(unknown)}")
-        counts = [Counter() for _ in columns]
-        first_rows = [{} for _ in columns]
-        missing = [0] * len(columns)
-        missing_examples = [[] for _ in columns]
-        seen = {}
-        duplicates = []
-        duplicate_count = row_count = 0
-        for row_count, row in enumerate(records, 1):
-            if row in seen:
-                duplicate_count += 1
-                if len(duplicates) < 10:
-                    duplicates.append(Example(row_count, "", f"Exact repeat of row {seen[row]}"))
+        return profile_records(columns, records, overrides)
+
+
+def profile_records(columns, records, overrides=None):
+    """The same quality metrics for imported data and processed snapshots."""
+    overrides = overrides or {}
+    unknown = set(overrides) - set(columns)
+    if unknown:
+        raise ReaderError(f"Saved type settings reference missing columns: {', '.join(unknown)}")
+    counts = [Counter() for _ in columns]
+    first_rows = [{} for _ in columns]
+    missing = [0] * len(columns)
+    missing_examples = [[] for _ in columns]
+    seen = {}
+    duplicates = []
+    duplicate_count = row_count = 0
+    for row_count, row in enumerate(records, 1):
+        row = tuple("" if value is None else str(value) for value in row)
+        if row in seen:
+            duplicate_count += 1
+            if len(duplicates) < 10:
+                duplicates.append(Example(row_count, "", f"Exact repeat of row {seen[row]}"))
+        else:
+            seen[row] = row_count
+        for index, value in enumerate(row):
+            if not value.strip():
+                missing[index] += 1
+                if len(missing_examples[index]) < 5:
+                    missing_examples[index].append(Example(row_count, value, "Missing value"))
             else:
-                seen[row] = row_count
-            for index, value in enumerate(row):
-                if not value.strip():
-                    missing[index] += 1
-                    if len(missing_examples[index]) < 5:
-                        missing_examples[index].append(Example(row_count, value, "Missing value"))
-                else:
-                    counts[index][value] += 1
-                    first_rows[index].setdefault(value, row_count)
+                counts[index][value] += 1
+                first_rows[index].setdefault(value, row_count)
 
     profiles = []
     for index, column in enumerate(columns):

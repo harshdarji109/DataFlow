@@ -183,9 +183,14 @@ def save_join(project, result, left, right, left_keys, right_keys, mode):
                 indent=2,
                 default=str,
             )
-        return SourceStore(project).save(
-            path, ReadOptions(), fingerprint(path), result.dataset.columns
-        ), manifest
+        from dataflow.storage.lineage import record_join
+
+        with _connect(project.database_path) as db:
+            store._verify(db, write=True)
+            db.execute("BEGIN IMMEDIATE")
+            output = store._save(db, path.resolve(), ReadOptions(), fingerprint(path), result.dataset.columns)
+            record_join(db, project, output, result, left, right)
+        return output, manifest
     except (OSError, ValueError, RuntimeError, sqlite3.Error):
         for file in created:
             file.unlink(missing_ok=True)

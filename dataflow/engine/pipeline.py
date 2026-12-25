@@ -81,6 +81,8 @@ class PipelineResult:
     review: tuple[ReviewEvent, ...]
     step_logs: tuple[StepLog, ...]
     outcomes: tuple[RowOutcome, ...]
+    quality_comparison: dict | None = None
+    field_changes: tuple | None = None
 
     @property
     def input_count(self):
@@ -188,13 +190,14 @@ def _check_cancel(is_cancelled):
         raise PipelineCancelled("Pipeline cancelled. No completed result was produced.")
 
 
-def run_pipeline(dataset: Dataset, steps, *, is_cancelled=None, on_step=None):
+def run_pipeline(dataset: Dataset, steps, *, is_cancelled=None, on_step=None, track_changes=False):
     """Return a new in-memory result. All rules are preflighted before any are executed."""
     _check_cancel(is_cancelled)
     if len({row.source_row for row in dataset.rows}) != len(dataset.rows):
         raise PipelineError("Input row identifiers must be unique.")
     ordered, expected_columns = validate_pipeline(dataset, steps)
     working, review, logs = dataset, [], []
+    changes = []
     for step in ordered:
         _check_cancel(is_cancelled)
         start = perf_counter()
@@ -202,6 +205,10 @@ def run_pipeline(dataset: Dataset, steps, *, is_cancelled=None, on_step=None):
         if step.enabled:
             result = _apply(step, working)
             _verify_rule(working, result)
+            if track_changes:
+                from dataflow.engine.lineage import field_changes
+
+                changes.extend(field_changes(working, result.dataset, step))
             working = result.dataset
             review.extend(result.review)
             log = StepLog(step.step_id, step.operation, "completed", rows_in, len(working.rows),
@@ -219,7 +226,7 @@ def run_pipeline(dataset: Dataset, steps, *, is_cancelled=None, on_step=None):
     flags = {event.source_row for event in review if not event.excluded}
     outcomes = tuple(RowOutcome(row.source_row, "excluded" if row.source_row in exclusions else "accepted",
                                 row.source_row in flags, exclusions.get(row.source_row)) for row in dataset.rows)
-    result = PipelineResult(working, tuple(review), tuple(logs), outcomes)
+    result = PipelineResult(working, tuple(review), tuple(logs), outcomes, field_changes=tuple(changes) if track_changes else None)
     if result.excluded_count != len(exclusions) or result.input_count != result.accepted_count + result.excluded_count:
         raise PipelineError("Final row reconciliation failed.")
     return result
@@ -230,4 +237,10 @@ def run_source(source, steps, *, is_cancelled=None, on_step=None):
     _check_cancel(is_cancelled)
     dataset = load_dataset(source.path, source.options, expected_fingerprint=source.fingerprint,
                            expected_columns=source.columns, check_cancel=lambda: _check_cancel(is_cancelled))
-    return run_pipeline(dataset, steps, is_cancelled=is_cancelled, on_step=on_step)
+    result = run_pipeline(dataset, steps, is_cancelled=is_cancelled, on_step=on_step, track_changes=True)
+    from dataclasses import replace
+
+    from dataflow.engine.quality_assistant import compare_quality
+
+    _check_cancel(is_cancelled)
+    return replace(result, quality_comparison=compare_quality(dataset, result.clean, source.overrides))

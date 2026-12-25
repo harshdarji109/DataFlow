@@ -23,3 +23,6 @@ ruff==0.17.8
 setuptools==84.2.1
 shiboken6==6.12.1
 typing_extensions==4.16.0
+psycopg==3.3.11
+psycopg-binary==3.3.11
+tzdata==2026.6

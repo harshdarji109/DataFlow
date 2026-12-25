@@ -71,6 +71,7 @@ class SourceStore:
 
     def _save(self, db, path, options, digest, columns, *, source_id=None):
         """Register a source within the caller's project transaction."""
+        from dataflow.storage.schema_history import record_revision
         db.execute("""CREATE TABLE IF NOT EXISTS sources (
                 source_id TEXT PRIMARY KEY,
                 project_id TEXT NOT NULL REFERENCES projects(project_id),
@@ -91,6 +92,7 @@ class SourceStore:
         source_id = source_id or uuid4().hex
         overrides = {}
         if existing:
+            record_revision(db, self._decode(existing))
             overrides = {
                 key: value
                 for key, value in json.loads(existing["overrides_json"]).items()
@@ -114,11 +116,19 @@ class SourceStore:
                 _now(),
             ),
         )
-        return self._decode(
+        source = self._decode(
             db.execute("SELECT * FROM sources WHERE source_id=?", (source_id,)).fetchone()
         )
+        record_revision(db, source)
+        from dataflow.storage.source_revisions import capture_if_enabled
+
+        capture_if_enabled(db, self.project, source)
+        return source
 
     def save_overrides(self, source, overrides):
+        from dataclasses import replace
+
+        from dataflow.storage.schema_history import record_revision
         if set(overrides) - set(source.columns):
             raise ProjectError("Type settings must refer to saved source columns.")
         with _connect(self.project.database_path) as db:
@@ -139,3 +149,8 @@ class SourceStore:
             )
             if cursor.rowcount != 1:
                 raise ProjectError("Source settings changed. Reload the source first.")
+            record_revision(db, source)
+            record_revision(db, replace(source, overrides=overrides))
+            from dataflow.storage.source_revisions import capture_if_enabled
+
+            capture_if_enabled(db, self.project, replace(source, overrides=overrides))

@@ -391,3 +391,45 @@ The rebuilt Windows executable and ZIP passed all eight packaged checks.
 
 See [Phase 1](expansion_phase1.md) for the new functionality, storage model and
 verification details. The packaged release check now includes both features.
+
+## Feature expansion — Phase 2
+
+Release 0.29.0 adds SchemaGuard, metadata-only schema revision history, pipeline
+and schedule impact analysis, and validated candidate mappings. Data profile
+now offers configurable quality scores and opt-in rule suggestions. New
+missing-value replacement and cross-column validation rules are editable in
+the existing pipeline editor. Completed runs store before/after quality scores.
+
+The full suite passed 153 tests. See [Phase 2](expansion_phase2.md) for behavior,
+implementation and verification details. The Windows build passed all ten
+packaged acceptance checks.
+
+## Feature expansion — Phase 3
+
+Release 0.30.0 implements DataTime managed revisions, historical comparison,
+source and completed-run restoration, and reference-aware retention review.
+Data Lineage records field transformations with completed results, traces
+bulk and chained join inputs, and displays recorded export events.
+
+The full regression suite passed 160 tests, including the Phase 3 integration
+and desktop checks. Ruff, dependency compatibility and native Windows startup
+passed. See [Phase 3](expansion_phase3.md) for implementation details. The
+rebuilt executable passed all twelve release acceptance checks.
+
+## Feature expansion — Phase 4
+
+Release 0.31.0 introduces Pipeline Studio with multi-source workflow versions,
+independent branches, join/append nodes, managed outputs, node previews and
+workflow scheduling. Data Connect adds PostgreSQL, SQLite and DuckDB connection
+profiles, read-only extraction, schema impact analysis, and transactional
+destination publication. See [Phase 4](expansion_phase4.md) for implementation
+and limitations.
+
+## Feature expansion - Phase 5
+
+Release 0.32.0 adds Analytics Studio saved dashboards with multiple filters,
+date ranges, KPI cards, chart types and drill-down. Automation supports
+stable-file and folder triggers with persisted claims, retry history and a
+headless worker. Reports support PDF and comparisons between completed
+runs, including optional saved analytics and scheduled report generation.
+See [Phase 5](expansion_phase5.md) for behavior and setup.

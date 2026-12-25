@@ -55,7 +55,16 @@ def recover_locked(project):
     store = AnalyticsStore(project)
     recovered = store.recover_interrupted()
     runs = {run.run_id: run for run in store.list_runs()}
-    return recovered, ScheduleStore(project).recover_interrupted(runs)
+    from dataflow.storage.workflows import WorkflowStore
+    workflow_store = WorkflowStore(project)
+    workflow_recovered = workflow_store.recover_interrupted()
+    workflow_runs = {run["run_id"]: run for run in workflow_store.history()}
+    schedule_recovered = ScheduleStore(project).recover_interrupted(runs)
+    schedule_recovered += ScheduleStore(project, workflow=True).recover_interrupted(workflow_runs)
+    from dataflow.storage.connections import ConnectionStore
+    from dataflow.storage.triggers import TriggerStore
+    trigger_recovered = TriggerStore(project).recover_interrupted(runs, workflow_runs)
+    return recovered + workflow_recovered + ConnectionStore(project).recover_interrupted(), schedule_recovered + trigger_recovered
 
 
 def recover_project(project):

@@ -19,6 +19,7 @@ DEPENDENCIES = (
     ("Ruff", "ruff"),
     ("PyInstaller", "PyInstaller"),
     ("SQLite", "sqlite3"),
+    ("PostgreSQL connector", "psycopg"),
 )
 
 
@@ -50,12 +51,16 @@ def main(argv=None):
     group.add_argument(
         "--release-test", action="store_true", help="Run isolated packaged acceptance checks"
     )
+    group.add_argument("--worker-once", action="store_true", help="Poll scheduled and file-triggered jobs without a window")
+    parser.add_argument("--project-db", help="Limit headless worker to one project.sqlite")
+    parser.add_argument("--catalog", help="Use this project catalog for headless worker")
+    parser.add_argument("--worker-report", help="Write worker outcome to a new JSON file")
     parser.add_argument("--verification-report", help="Write release-test results to a JSON file")
     args = parser.parse_args(argv)
 
     if args.check_environment:
         return check_environment()
-    if args.smoke_test or args.release_test:
+    if args.smoke_test or args.release_test or args.worker_once:
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
     try:
@@ -67,6 +72,36 @@ def main(argv=None):
 
     app = QApplication.instance() or QApplication([sys.argv[0]])
     app.setApplicationName("DataFlow")
+    if args.worker_once:
+        import json
+
+        from PySide6.QtCore import QStandardPaths
+
+        from dataflow.engine.scheduler import poll_projects
+        from dataflow.storage.metadata import ProjectStore
+        try:
+            if args.project_db:
+                projects = [ProjectStore.read_project(args.project_db)]
+            else:
+                catalog_dir = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation)
+                projects = ProjectStore(args.catalog or Path(catalog_dir) / "catalog.sqlite").list_projects()
+            if args.worker_report:
+                from dataflow.reports.exporters import protect_destination
+                for project in projects:
+                    if project.available:
+                        protect_destination(project, args.worker_report)
+                if Path(args.worker_report).exists():
+                    raise ValueError("Choose a new worker report path.")
+            result = poll_projects(projects)
+            payload = json.dumps({"status": "processed" if result else "idle", "result": result}, default=str, indent=2)
+            if args.worker_report:
+                with Path(args.worker_report).open("x", encoding="utf-8") as stream:
+                    stream.write(payload)
+            print(payload)
+            return 0
+        except Exception as exc:  # noqa: BLE001 - worker command boundary
+            print(f"Worker failed: {exc}", file=sys.stderr)
+            return 1
     if args.release_test:
         from dataflow.release_check import release_check
 

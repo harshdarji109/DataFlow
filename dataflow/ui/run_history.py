@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QComboBox, QHBoxLayout, QProgressBar, QTabWidget, 
 from dataflow.engine.runner import execute
 from dataflow.storage.analytics import AnalyticsStore
 from dataflow.storage.pipelines import PipelineStore
+from dataflow.storage.workflows import WorkflowStore
 from dataflow.ui.data_widgets import DataPage, data_table, fill_table
 from dataflow.ui.pages import PAGES, card, fields, label, make_button
 
@@ -47,6 +48,7 @@ class RunHistoryPage(DataPage):
     def __init__(self, navigate, view_dashboard, view_reports, external_busy=lambda: False):
         super().__init__(PAGES["history"])
         self.runs = []
+        self.workflow_runs = []
         self.logs = []
         self.run_id = None
         self.external_busy = external_busy
@@ -154,11 +156,15 @@ class RunHistoryPage(DataPage):
                     f"{r.name} v{r.version_no} · {r.status} · {r.started_at[:19]} · {r.run_id[:6]}",
                     r.run_id,
                 )
+            self.workflow_runs = WorkflowStore(self.project).history() if self.project else []
+            workflow_names = {v.version_id: f"{v.name} v{v.version_no}" for v in WorkflowStore(self.project).list_versions()} if self.project else {}
+            for wf in self.workflow_runs:
+                self.selection.addItem(f"Workflow: {workflow_names.get(wf['version_id'], wf['version_id'])} - {wf['status']} - {wf['created_at'][:19]}", wf["run_id"])
             self.versions.setCurrentIndex(
                 max(0, self.versions.findData(prior)) or (1 if self.pipeline_versions else 0)
             )
             self.selection.setCurrentIndex(
-                max(0, self.selection.findData(selected)) or (1 if self.runs else 0)
+                max(0, self.selection.findData(selected)) or (1 if self.runs or self.workflow_runs else 0)
             )
         except Exception as exc:  # noqa: BLE001 - UI error boundary
             self.notice.setText(str(exc))
@@ -245,6 +251,17 @@ class RunHistoryPage(DataPage):
         self.review_filter.clear()
         self.review_filter.addItem("All reasons", None)
         run = next((r for r in self.runs if r.run_id == self.selection.currentData()), None)
+        workflow = next((r for r in self.workflow_runs if r["run_id"] == self.selection.currentData()), None)
+        if workflow:
+            self.summary.setText(f"Workflow {workflow['status']} - {len(workflow['outputs'])} outputs" + (f" - {workflow['error']}" if workflow["error"] else ""))
+            fill_table(self.log_table, ("Node", "Kind", "Input rows", "Output rows", "ms"),
+                       [(log["name"], log["kind"], str(log["rows_in"]), log["rows_out"], round(log["elapsed_ms"], 2)) for log in workflow["logs"].values()])
+            fill_table(self.clean_table, ("Output", "Rows", "Managed file", "Publication"),
+                       [(o["name"], o["rows"], o["path"], o.get("publication", "Local")) for o in workflow["outputs"].values()])
+            fill_table(self.review_table, ("Node", "Issue"), [(log["name"], str(issue)) for log in workflow["logs"].values() for issue in log.get("issues", []) + log.get("review", [])][:100])
+            self.review_filter.blockSignals(False)
+            self.update_controls()
+            return
         self.summary.setText(
             "No run selected"
             if not run
@@ -271,6 +288,11 @@ class RunHistoryPage(DataPage):
                     store.logs(run.run_id),
                 )
                 if run.status == "completed":
+                    scores = store.quality_scores(run.run_id)
+                    if scores:
+                        before, after = (scores[k]["score"] for k in ("before", "after"))
+                        display = lambda score: f"{score:.1f}%" if score is not None else "N/A"
+                        self.summary.setText(self.summary.text() + f" · Quality {display(before)} → {display(after)}")
                     fill_table(self.clean_table, run.columns, store.clean(run.run_id, 100))
                     for code in store.review_codes(run.run_id):
                         self.review_filter.addItem(code, code)

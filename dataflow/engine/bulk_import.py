@@ -226,6 +226,12 @@ def publish_bulk(project, plan, name="Combined data", *, cancel=None):
                         os.link(temp, destination)
                     created = True
                 source = store._save(db, destination.resolve(), ReadOptions(), digest, plan.columns)
+                for entry in manifest["inputs"]:
+                    for row in db.execute("SELECT source_id,path,read_options FROM sources WHERE fingerprint=?", (entry["fingerprint"],)):
+                        if row["path"] == entry["path"] and json.loads(row["read_options"]) == entry["options"]:
+                            entry["input_source_id"] = row["source_id"]
+                            break
+                payload = json.dumps(manifest, sort_keys=True, ensure_ascii=False)
                 db.execute(
                     "INSERT INTO import_batches VALUES (?,?,?,?,?)",
                     (

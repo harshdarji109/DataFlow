@@ -120,6 +120,12 @@ class AnalyticsStore:
                     status VARCHAR, flagged BOOLEAN, excluded_step VARCHAR)""")
                 db.execute("""CREATE TABLE IF NOT EXISTS quality_columns (run_id VARCHAR, ordinal INTEGER,
                     column_name VARCHAR, storage_type VARCHAR, missing BIGINT, distinct_values BIGINT)""")
+                db.execute("CREATE TABLE IF NOT EXISTS quality_scores (run_id VARCHAR PRIMARY KEY, comparison_json VARCHAR)")
+                db.execute("CREATE TABLE IF NOT EXISTS lineage_runs (run_id VARCHAR PRIMARY KEY)")
+                db.execute("""CREATE TABLE IF NOT EXISTS field_changes (run_id VARCHAR, ordinal BIGINT,
+                    source_row BIGINT, step_id VARCHAR, kind VARCHAR, column_name VARCHAR,
+                    inputs_json VARCHAR, before_json VARCHAR, after_json VARCHAR)""")
+                db.execute("CREATE TABLE IF NOT EXISTS lineage_exports (run_id VARCHAR, kind VARCHAR, path VARCHAR, created_at VARCHAR)")
             yield db
         finally:
             db.close()
@@ -234,6 +240,14 @@ class AnalyticsStore:
                     )
                 self._logs(db, run_id, result.step_logs)
                 db.executemany("INSERT INTO quality_columns VALUES (?,?,?,?,?,?)", stats)
+                if result.quality_comparison is not None:
+                    db.execute("INSERT INTO quality_scores VALUES (?,?)", [run_id, _json(result.quality_comparison)])
+                if result.field_changes is not None:
+                    db.execute("INSERT INTO lineage_runs VALUES (?)", [run_id])
+                    _insert_rows(db, "field_changes", (
+                        (run_id, i, c.source_row, c.step_id, c.kind, c.column, _json(c.inputs), _json(c.before), _json(c.after))
+                        for i, c in enumerate(result.field_changes)
+                    ), 9, checkpoint)
                 db.execute(
                     """UPDATE runs SET status='completed', ended_at=?, input_count=?, accepted=?, excluded=?,
                     flagged=?, columns_json=?, types_json=? WHERE run_id=?""",
@@ -334,6 +348,13 @@ class AnalyticsStore:
                 "SELECT column_name,storage_type,missing,distinct_values FROM quality_columns WHERE run_id=? ORDER BY ordinal",
                 [run_id],
             ).fetchall()
+
+    def quality_scores(self, run_id):
+        with self.connect() as db:
+            if not db.execute("SELECT 1 FROM information_schema.tables WHERE table_name='quality_scores'").fetchone():
+                return None
+            row = db.execute("SELECT comparison_json FROM quality_scores WHERE run_id=?", [run_id]).fetchone()
+            return json.loads(row[0]) if row else None
 
     def review_codes(self, run_id):
         with self.connect() as db:

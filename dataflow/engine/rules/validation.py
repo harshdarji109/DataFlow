@@ -1,6 +1,8 @@
 """Phase 10: required fields, types, ranges, date formats, patterns and allowed values."""
 
 import re
+from datetime import datetime
+from decimal import localcontext
 
 from dataflow.engine.profiling import DATE_FORMATS, TYPES, valid_type
 from dataflow.engine.rules.common import (
@@ -17,10 +19,10 @@ from dataflow.engine.rules.common import (
 
 def apply(dataset, params, step_id="validation"):
     check_params(params, ("column", "check", "type", "date_format", "min", "max", "pattern",
-                          "values", "on_failure", "required"))
+                          "values", "on_failure", "required", "other_column", "comparison", "comparison_type", "left", "right", "tolerance"))
     column = params.get("column")
     index = column_index(dataset, column)
-    check = choice(params, "check", ("required", "type", "range", "date", "regex", "allowed"))
+    check = choice(params, "check", ("required", "type", "range", "date", "regex", "allowed", "compare", "product"))
     policy = choice(params, "on_failure", ("exclude", "flag"), "exclude")
     required = params.get("required", False)
     if not isinstance(required, bool):
@@ -50,6 +52,42 @@ def apply(dataset, params, step_id="validation"):
             raise RuleError("Provide a nonempty list of allowed text values.")
         allowed = set(values)
 
+    other = left = right = tolerance = comparison = comparison_type = None
+    if check == "compare":
+        other = column_index(dataset, params.get("other_column"))
+        comparison = choice(params, "comparison", ("eq", "lt", "lte", "gt", "gte"))
+        comparison_type = choice(params, "comparison_type", ("Number", "Date", "Text"), "Number")
+        if comparison_type == "Date" and date_format not in DATE_FORMATS:
+            raise RuleError("Select an explicit date format for comparison.")
+    elif check == "product":
+        left = column_index(dataset, params.get("left"))
+        right = column_index(dataset, params.get("right"))
+        tolerance = number(params.get("tolerance", "0"))
+        if tolerance < 0:
+            raise RuleError("Tolerance cannot be negative.")
+
+    def cross_issue(row):
+        value = row.values[index]
+        operands = (value, row.values[other]) if check == "compare" else (value, row.values[left], row.values[right])
+        if any(missing(v) for v in operands):
+            return "Required comparison value is missing." if required else None
+        try:
+            if check == "product":
+                with localcontext() as ctx:
+                    ctx.prec = 80
+                    valid = abs(number(operands[0]) - number(operands[1]) * number(operands[2])) <= tolerance
+            else:
+                if comparison_type == "Number":
+                    a, b = map(number, operands)
+                elif comparison_type == "Date":
+                    a, b = (datetime.strptime(str(v), date_format).date() for v in operands)
+                else:
+                    a, b = map(str, operands)
+                valid = {"eq": a == b, "lt": a < b, "lte": a <= b, "gt": a > b, "gte": a >= b}[comparison]
+        except (ValueError, RuleError):
+            return "Invalid comparison operand."
+        return None if valid else "Cross-column validation failed."
+
     def issue(value):
         if missing(value):
             return "Required value is missing." if check == "required" or required else None
@@ -73,7 +111,7 @@ def apply(dataset, params, step_id="validation"):
 
     kept, review = [], []
     for row in dataset.rows:
-        reason = issue(row.values[index])
+        reason = cross_issue(row) if check in ("compare", "product") else issue(row.values[index])
         if reason:
             review.append(event(dataset, row, step_id, reason, excluded=policy == "exclude",
                                 column=column, code="invalid"))

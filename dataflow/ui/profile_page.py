@@ -2,10 +2,21 @@
 
 from dataclasses import replace
 
-from PySide6.QtWidgets import QComboBox, QHBoxLayout, QVBoxLayout
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QComboBox,
+    QDialog,
+    QHBoxLayout,
+    QListWidget,
+    QListWidgetItem,
+    QSpinBox,
+    QVBoxLayout,
+)
 
 from dataflow.engine.profiling import DATE_FORMATS, TYPES, profile_dataset
+from dataflow.engine.quality_assistant import quality_score, suggestions
 from dataflow.engine.readers import ReaderError, fingerprint
+from dataflow.storage.schema_history import capture_profile
 from dataflow.storage.sources import SourceStore
 from dataflow.ui.data_widgets import DataPage, data_table, fill_table
 from dataflow.ui.pages import PAGES, action, card, label, make_button
@@ -22,13 +33,14 @@ def scan_source(source, overrides):
 
 
 class ProfilePage(DataPage):
-    def __init__(self, navigate):
+    def __init__(self, navigate, open_draft=None):
         super().__init__(PAGES["profile"])
         self.setObjectName("profilePage")
         self.sources = []
         self.report = None
         self.overrides = {}
         self.loading = False
+        self.open_draft = open_draft
         top = card()
         top_layout = QVBoxLayout(top)
         top_layout.setContentsMargins(20, 20, 20, 20)
@@ -64,6 +76,29 @@ class ProfilePage(DataPage):
             self.metrics.append(value)
             summary_layout.addLayout(metric, 1)
         self.content.addWidget(self.summary)
+        quality = card()
+        quality_layout = QVBoxLayout(quality)
+        quality_layout.setContentsMargins(20, 20, 20, 20)
+        quality_layout.addWidget(label("Data Quality assistant", "sectionHeading"))
+        self.score = label("Run a full scan to calculate quality.", "projectHeading", True)
+        quality_layout.addWidget(self.score)
+        self.score_details = label("", "cardText", True)
+        quality_layout.addWidget(self.score_details)
+        weight_row = QHBoxLayout()
+        self.weights = []
+        for name in ("Completeness", "Type validity", "Uniqueness"):
+            control = QSpinBox()
+            control.setRange(0, 100)
+            control.setValue(1)
+            control.setAccessibleName(f"{name} weight")
+            control.valueChanged.connect(self._show_score)
+            weight_row.addWidget(label(name, "cardText"))
+            weight_row.addWidget(control)
+            self.weights.append(control)
+        quality_layout.addLayout(weight_row)
+        self.assistant = make_button("Review suggested rules", "qualitySuggestions", self._suggest)
+        quality_layout.addWidget(self.assistant)
+        self.content.addWidget(quality)
         columns_card = card()
         columns_layout = QVBoxLayout(columns_card)
         columns_layout.setContentsMargins(20, 20, 20, 20)
@@ -169,7 +204,60 @@ class ProfilePage(DataPage):
             self._show_report()
             self.notice.setText("Full scan complete. These are observed issues, not cleaning decisions.")
 
-        self.run_task(lambda: scan_source(source, overrides), ready, "Scanning every data row…")
+        project = self.project
+
+        def work():
+            report = scan_source(source, overrides)
+            capture_profile(project, source, report)
+            return report
+
+        self.run_task(work, ready, "Scanning every data row…")
+
+    def _show_score(self, *_):
+        if not self.report:
+            self.score.setText("Run a full scan to calculate quality.")
+            self.score_details.clear()
+            return
+        try:
+            data = quality_score(self.report, tuple(w.value() for w in self.weights))
+        except ValueError as exc:
+            self.score_details.setText(str(exc))
+            self.score.setText("Choose quality weights")
+            return
+        score = data["score"]
+        self.score.setText(f"Quality score {score:.1f}%" if score is not None else "Quality score N/A")
+        self.score_details.setText(" · ".join(f"{c['name']}: {c['passed']:,}/{c['total']:,} passing" for c in data["components"]))
+
+    def _suggest(self):
+        source = self._source()
+        if not source or not self.report or not self.open_draft:
+            return
+        rules = suggestions(self.report, self.overrides)
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Review quality suggestions")
+        dialog.resize(720, 480)
+        layout = QVBoxLayout(dialog)
+        layout.addWidget(label("Select suggested rules to review in a new pipeline draft.", "sectionHeading", True))
+        items = QListWidget()
+        items.setObjectName("qualitySuggestionList")
+        items.setWordWrap(True)
+        for candidate in rules:
+            item = QListWidgetItem(f"{candidate.title}\n{candidate.explanation}")
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(Qt.CheckState.Unchecked)
+            items.addItem(item)
+        layout.addWidget(items)
+        row = QHBoxLayout()
+        add = make_button("Open pipeline draft", "applyQualitySuggestions", dialog.accept, primary=True)
+        add.setEnabled(False)
+        items.itemChanged.connect(lambda _: add.setEnabled(any(items.item(i).checkState() == Qt.CheckState.Checked for i in range(items.count()))))
+        row.addWidget(make_button("Cancel", "cancelQualitySuggestions", dialog.reject))
+        row.addWidget(add)
+        layout.addLayout(row)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            steps = [rule.step() for i, rule in enumerate(rules) if items.item(i).checkState() == Qt.CheckState.Checked]
+            if steps:
+                self.open_draft(source.source_id, steps)
 
     def _show_report(self, selected=0):
         report = self.report
@@ -190,6 +278,7 @@ class ProfilePage(DataPage):
             fill_table(self.columns, (), ())
             fill_table(self.duplicates, (), ())
         self.columns.blockSignals(False)
+        self._show_score()
         self._column_selected()
 
     def _column(self):
@@ -225,6 +314,7 @@ class ProfilePage(DataPage):
         def scan_save():
             report = scan_source(source, overrides)
             SourceStore(project).save_overrides(source, overrides)
+            capture_profile(project, replace(source, overrides=overrides), report)
             return report
 
         def ready(report):
@@ -247,3 +337,4 @@ class ProfilePage(DataPage):
         self.date_format.setEnabled(enabled and column is not None and self.kind.currentText() == "Date")
         self.save_type.setEnabled(enabled and column is not None)
         self.columns.setEnabled(not self.busy)
+        self.assistant.setEnabled(enabled and self.report is not None and bool(self.open_draft) and bool(suggestions(self.report, self.overrides)))

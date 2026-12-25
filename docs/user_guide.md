@@ -28,13 +28,13 @@ build it from source or use `Setup-DataFlow.cmd` and `Run-DataFlow.cmd`.
    updates saved in **Import data**. This also applies to scheduled runs.
    Versions saved before source pinning continue to use the latest saved source.
 5. **Run history:** execute a saved version and follow its progress. Select a run to inspect
-   accepted rows, exclusions, flags and step logs. The HTML quality report
+   accepted rows, exclusions, flags and step logs. The HTML/PDF quality report
    includes per-column quality statistics.
-6. **Dashboard:** choose a completed run, grouping, aggregation and optional
+6. **Analytics Studio:** choose a completed run, grouping, aggregation and optional
    exact-value filter. Review totals and grouped values; the chart shows the
    top ten groups. The grouped table shows 100 groups per page.
 7. **Reports & exports:** select the completed run and export clean or review
-   data to CSV/XLSX/Parquet, or an HTML quality report. Pick a new output path.
+   data to CSV/XLSX/Parquet, or an HTML/PDF quality report. Pick a new output path.
    Never overwrite an imported source or project database. Prefer XLSX when
    opening text fields in spreadsheet software.
 8. **Dataset joins:** select two saved sources and respective keys, choose a
@@ -43,7 +43,7 @@ build it from source or use `Setup-DataFlow.cmd` and `Run-DataFlow.cmd`.
 9. **Open graph:** arrange and connect processing rules in **Pipelines**.
    Connections express dependencies on one working dataset. Apply the graph,
    then save a new pipeline version.
-10. **Schedules:** select a saved version and start time; set repeat minutes or
+10. **Automation:** select a saved version and start time; set repeat minutes or
     0 for once. Keep DataFlow running and inspect the occurrence history.
 
 ## Import and profile details
@@ -101,8 +101,55 @@ build it from source or use `Setup-DataFlow.cmd` and `Run-DataFlow.cmd`.
 
 ## Guided demo
 
+### SchemaGuard and Data Quality
+
+In **SchemaGuard**, select a saved source and check its current file or a
+replacement candidate. Review schema differences and affected pipelines.
+Save a verified candidate source and confirm any suggested `new=old` column
+mapping before saving a revised pipeline version. Existing schedules retain
+their version choice. A full scan in Data profile captures an inferred-type
+baseline for future comparisons.
+
+In **Data profile**, run a scan, inspect the quality score and adjust its
+component weights. Choose **Review suggested rules**, select the rules to
+include, and open an editable pipeline draft. Preview the result and save the
+pipeline before running it. Missing-value rules include median and mode; the
+validation editor includes cross-column comparison and product checks. Run
+history and HTML/PDF quality reports include saved before/after quality summaries.
+
+### DataTime
+
+Open **Workspace > DataTime**, select a source and capture a revision. Enable
+automatic history to capture future verified source saves; capture the source
+before replacing its original file. DataTime retains managed copies and uses
+content fingerprints to verify them. Select two captured revisions or completed
+runs, then choose a common key column or exact whole-row comparison. Review
+schema differences, added/removed/modified records and quality comparisons.
+Repeated or blank keys are reported as ambiguous groups. Exact whole-row
+comparison treats duplicate rows as a multiset and reports additions/removals.
+The results can be paged and exported with their old/new values.
+
+Restore a captured revision or completed result as an independently registered
+source. Completed results are restored as CSV values; captured input revisions
+preserve the original file bytes and read options. Automatic history retains
+revisions until the user reviews older unreferenced revisions and explicitly
+confirms removal. Current inputs, pinned pipeline versions, runs, imports,
+joins and restored references protect eligible content from deletion.
+
+### Data Lineage
+
+Open **Analyze > Data Lineage**, select a completed run and enter a logical
+source row number. You can also search for a matching accepted or reviewed
+field value. Trace the row to its source file or table, bulk input, join inputs
+or restored dataset. The visual summary shows the source origins, pipeline
+version, completed result and downstream exports. Inspect field-change events,
+final values, review records and recorded export paths, or export the audit.
+Detailed field changes are recorded with new runs. Historical runs show their
+available source and review metadata, including legacy join manifests when
+the recorded input bytes can be verified.
+
 Choose **Try sample project** on Overview to run the sales example. The run
-accepts four of six input rows. To check revenue, open **Dashboard**, group by
+accepts four of six input rows. To check revenue, open **Analytics Studio**, group by
 **Product**, select **Revenue paise** as the measure, and choose **sum**. The
 expected total is 430,000 paise (INR 4,300).
 
@@ -123,7 +170,7 @@ such as `001`.
 | Export refused | Choose a fresh output path that is not an input or database. |
 | Parquet columns conflict | Choose CSV or XLSX, or rename one of the displayed columns and run a new pipeline version. |
 | Join workspace path is too long | Close DataFlow, move the workspace to a shorter path, and reopen it from Projects. |
-| Schedule did not run | Keep the application open, the laptop awake, and check enabled status and due time. |
+| Schedule did not run | Run the application or the headless worker, keep the laptop awake, and check enabled status and due time. |
 | App will not launch from distribution | Extract the entire folder, not just DataFlow.exe. Developers can run the verification script. |
 
 Back up entire project folders when no runs are active. Inputs stored inside
@@ -136,3 +183,37 @@ closed, then register it again. For older workspaces with absolute paths,
 reopen the moved folder in its original catalog to update those paths.
 Data stays on the device. The application is intended for single-user desktop use;
 the engine is in-memory and does not guarantee unlimited dataset size.
+
+## Pipeline Studio and Data Connect
+
+Open **Pipeline Studio** to create source nodes, connect cleaning rules, append
+or join branches, and add an output node. Choose **Preview workflow** to inspect
+each node, save a version, then run it. Outputs appear as registered sources.
+Existing single-source pipelines can be converted into a new workflow draft.
+Workflow runs are shown in Run history and can be scheduled in Automation.
+
+Open **Data Connect** to save a SQLite, DuckDB or PostgreSQL connection, test it,
+browse tables, inspect columns and extract a snapshot. Enter PostgreSQL passwords
+when needed. You can publish a registered source to a new database table or
+append to a matching table, or configure a destination node in Pipeline Studio.
+
+## Analytics Studio, automation and PDF reports
+
+Open **Analytics Studio**, select a completed run or a registered source,
+choose a chart, grouping and measure, and add filters or an ISO date range.
+Choose **Update dashboard**. Save a dashboard by entering a name. Open a
+saved dashboard from the list, inspect matching records using the drill-down
+buttons, and export the chart/table as PDF, HTML or CSV.
+
+In **Automation**, save a file or folder trigger for the chosen pipeline or
+workflow and source slot. Choose the file stability time, retry attempts and
+backoff interval. A completed stable input revision is stored as a managed
+snapshot. For scheduled reports select HTML or PDF. DataFlow and its optional
+headless worker share the project scheduler.
+
+In **Reports & exports**, choose a completed run, Quality report, and PDF or
+HTML. Optionally choose a baseline completed run and a saved dashboard for
+a comparative report.
+
+For the headless worker command and optional Windows scheduling setup, see
+[Phase 5](expansion_phase5.md).

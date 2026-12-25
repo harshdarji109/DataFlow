@@ -1,3 +1,3 @@
 """DataFlow desktop application."""
 
-__version__ = "0.28.0"
+__version__ = "0.32.0"

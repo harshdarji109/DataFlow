@@ -6,6 +6,20 @@ from decimal import Decimal, InvalidOperation, localcontext
 from dataflow.storage.metadata import ProjectError
 
 
+def parse_numeric(value):
+    try:
+        result = Decimal(str(value).strip())
+        if (
+            not result.is_finite()
+            or abs(result.adjusted()) > 308
+            or len(result.as_tuple().digits) > 38
+        ):
+            return None
+        return result
+    except (InvalidOperation, ValueError):
+        return None
+
+
 def summarize(
     columns,
     rows,
@@ -51,15 +65,8 @@ def summarize(
             state = groups[key]
             value = 1
             if operation != "count":
-                try:
-                    value = Decimal(str(row[mi]).strip())
-                    if (
-                        not value.is_finite()
-                        or abs(value.adjusted()) > 308
-                        or len(value.as_tuple().digits) > 38
-                    ):
-                        raise InvalidOperation
-                except (InvalidOperation, ValueError):
+                value = parse_numeric(row[mi])
+                if value is None:
                     skipped += 1
                     continue
             accumulate(state, value)

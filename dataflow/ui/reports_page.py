@@ -7,6 +7,7 @@ from PySide6.QtWidgets import QComboBox, QFileDialog, QHBoxLayout, QVBoxLayout
 from dataflow.reports.exporters import export_run, validate_parquet_headers
 from dataflow.reports.quality_report import export_quality
 from dataflow.storage.analytics import AnalyticsStore
+from dataflow.storage.dashboards import DashboardStore
 from dataflow.storage.metadata import ProjectError
 from dataflow.ui.data_widgets import DataPage
 from dataflow.ui.pages import PAGES, card, fields, label, make_button
@@ -29,6 +30,14 @@ class ReportsPage(DataPage):
         self.format.setObjectName("exportFormat")
         l.addLayout(fields(("Completed run", self.selection)))
         l.addLayout(fields(("Contents", self.kind), ("File format", self.format)))
+        self.comparison = QComboBox()
+        self.dashboard = QComboBox()
+        l.addLayout(
+            fields(
+                ("Compare with completed run (optional)", self.comparison),
+                ("Include saved dashboard (optional)", self.dashboard),
+            )
+        )
         self.summary = label("", "cardText", True)
         l.addWidget(self.summary)
         self.export = make_button(
@@ -99,7 +108,7 @@ class ReportsPage(DataPage):
     def _formats(self, *_):
         self.format.clear()
         self.format.addItems(
-            ["HTML"] if self.kind.currentIndex() == 2 else ["CSV", "XLSX", "Parquet"]
+            ["HTML", "PDF"] if self.kind.currentIndex() == 2 else ["CSV", "XLSX", "Parquet"]
         )
         self.update_controls()
 
@@ -110,6 +119,19 @@ class ReportsPage(DataPage):
             if run
             else "Complete a pipeline run to export its results."
         )
+        self.comparison.clear()
+        self.comparison.addItem("No comparison", None)
+        self.dashboard.clear()
+        self.dashboard.addItem("No dashboard", None)
+        if run:
+            for other in self.runs:
+                if other.run_id != run.run_id:
+                    self.comparison.addItem(
+                        f"{other.name} v{other.version_no} - {other.run_id[:8]}", other.run_id
+                    )
+            for saved in DashboardStore(self.project).list():
+                if saved.target_type == "run" and saved.target_id == run.run_id:
+                    self.dashboard.addItem(saved.name, saved)
         self.update_controls()
 
     def _export(self):
@@ -137,10 +159,19 @@ class ReportsPage(DataPage):
         if not project or not run_id:
             return
 
+        comparison, dashboard = self.comparison.currentData(), self.dashboard.currentData()
+
         def write():
             store = AnalyticsStore(project)
             return (
-                export_quality(store, run_id, target, overwrite=overwrite)
+                export_quality(
+                    store,
+                    run_id,
+                    target,
+                    overwrite=overwrite,
+                    comparison_run_id=comparison,
+                    dashboard=dashboard,
+                )
                 if kind == "quality"
                 else export_run(store, run_id, target, kind=kind, overwrite=overwrite)
             )
@@ -165,3 +196,5 @@ class ReportsPage(DataPage):
         self.format_notice.setText(error)
         self.format_notice.setVisible(bool(error))
         self.export.setEnabled(enabled and run is not None and not error)
+        self.comparison.setEnabled(enabled and run is not None and self.kind.currentIndex() == 2)
+        self.dashboard.setEnabled(enabled and run is not None and self.kind.currentIndex() == 2)
