@@ -41,8 +41,10 @@ from dataflow.ui.theme import STYLESHEET
 NAV_GROUPS = (
     ("Workspace", ("overview", "projects")),
     ("Prepare", ("import", "profile", "joins", "pipelines")),
-    ("Analyze", ("history", "schedules", "dashboard", "reports")),
+    ("Run", ("history", "schedules")),
+    ("Analyze", ("dashboard", "reports")),
 )
+NAV_SECTIONS = {key: group for group, keys in NAV_GROUPS for key in keys}
 DATA_PAGES = (
     "import",
     "profile",
@@ -73,7 +75,7 @@ class MainWindow(QMainWindow):
             default_workspace = Path(documents or (Path.home() / "Documents")) / "DataFlow"
         self.default_workspace = Path(default_workspace)
         self.setWindowTitle("DataFlow")
-        self.setWindowIcon(icon("logo", "#007c73", 32))
+        self.setWindowIcon(icon("logo", "#0b766b", 32))
         self.resize(1280, 800)
         self.setMinimumSize(940, 620)
         self.setStyleSheet(STYLESHEET)
@@ -114,17 +116,17 @@ class MainWindow(QMainWindow):
     def _make_sidebar(self):
         sidebar = QFrame()
         sidebar.setObjectName("sidebar")
-        sidebar.setFixedWidth(208)
+        sidebar.setFixedWidth(216)
         layout = QVBoxLayout(sidebar)
-        layout.setContentsMargins(12, 20, 12, 16)
-        layout.setSpacing(4)
+        layout.setContentsMargins(14, 20, 14, 16)
+        layout.setSpacing(3)
 
         brand = QWidget()
         brand_layout = QHBoxLayout(brand)
         brand_layout.setContentsMargins(8, 0, 0, 0)
         brand_layout.setSpacing(8)
         logo = QLabel()
-        logo.setPixmap(icon("logo", "#08796b", 32).pixmap(32, 32))
+        logo.setPixmap(icon("logo", "#0b766b", 32).pixmap(32, 32))
         logo.setFixedSize(32, 32)
         brand_layout.addWidget(logo)
         name = QLabel("DataFlow")
@@ -135,7 +137,7 @@ class MainWindow(QMainWindow):
         layout.addSpacing(16)
 
         for group, keys in NAV_GROUPS:
-            heading = QLabel(group)
+            heading = QLabel(group.upper())
             heading.setObjectName("navGroup")
             layout.addWidget(heading)
             for key in keys:
@@ -145,9 +147,9 @@ class MainWindow(QMainWindow):
                 button.setToolTip(PAGES[key].description)
                 button.setProperty("role", "nav")
                 button.setCheckable(True)
-                button.setIcon(icon(key, "#b0c6c4"))
+                button.setIcon(icon(key, "#abbdd1"))
                 button.setIconSize(QSize(18, 18))
-                button.setMinimumHeight(32)
+                button.setMinimumHeight(34)
                 button.setCursor(Qt.CursorShape.PointingHandCursor)
                 button.clicked.connect(lambda _checked=False, page=key: self.navigate(page))
                 self._buttons[key] = button
@@ -170,23 +172,25 @@ class MainWindow(QMainWindow):
 
         toolbar = QFrame()
         toolbar.setObjectName("toolbar")
-        toolbar.setFixedHeight(52)
+        toolbar.setFixedHeight(58)
         bar = QHBoxLayout(toolbar)
-        bar.setContentsMargins(24, 0, 24, 0)
-        bar.setSpacing(8)
-        section = QLabel("Workspace")
-        section.setObjectName("breadcrumbParent")
-        bar.addWidget(section)
-        separator = QLabel("/")
+        bar.setContentsMargins(28, 0, 28, 0)
+        bar.setSpacing(10)
+        self.section_label = QLabel()
+        self.section_label.setObjectName("breadcrumbParent")
+        bar.addWidget(self.section_label)
+        separator = QLabel("›")
         separator.setObjectName("breadcrumbParent")
         bar.addWidget(separator)
         self.page_title = QLabel()
         self.page_title.setObjectName("breadcrumbCurrent")
         bar.addWidget(self.page_title, alignment=Qt.AlignmentFlag.AlignVCenter)
         bar.addStretch()
-        self.project_label = QLabel("No project open")
+        self.project_label = QPushButton("No project open")
         self.project_label.setObjectName("projectIndicator")
-        self.project_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.project_label.setIcon(icon("projects", "#17675e", 16))
+        self.project_label.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.project_label.clicked.connect(lambda: self.navigate("projects"))
         self.project_label.setMaximumWidth(250)
         bar.addWidget(self.project_label, alignment=Qt.AlignmentFlag.AlignVCenter)
         layout.addWidget(toolbar)
@@ -241,7 +245,7 @@ class MainWindow(QMainWindow):
             scroll.viewport().setObjectName("pageViewport")
             scroll.setFrameShape(QFrame.Shape.NoFrame)
             scroll.setWidgetResizable(True)
-            scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
             scroll.setWidget(content)
             self._pages[key] = content
             self._scroll_areas[key] = scroll
@@ -254,10 +258,11 @@ class MainWindow(QMainWindow):
         name = project.name if project else "No project open"
         # The full name remains available on hover and on the overview.
         display_name = self.project_label.fontMetrics().elidedText(
-            name, Qt.TextElideMode.ElideRight, 226
+            name, Qt.TextElideMode.ElideRight, 205
         )
-        self.project_label.setText(display_name)
-        self.project_label.setToolTip(name)
+        self.project_label.setText(display_name.replace("&", "&&"))
+        self.project_label.setAccessibleName(f"Open Projects. Current project: {name}")
+        self.project_label.setToolTip(f"Open Projects · {name}")
         self._pages["overview"].set_active_project(project)
         for key in DATA_PAGES:
             self._pages[key].set_project(project)
@@ -288,13 +293,15 @@ class MainWindow(QMainWindow):
                     page.refresh_sources()
         self.stack.setCurrentWidget(self._scroll_areas[key])
         title = PAGES[key].title
+        self.section_label.setText(NAV_SECTIONS[key])
         self.page_title.setText(title)
         self.page_title.setMinimumWidth(self.page_title.sizeHint().width())
         self.page_title.setToolTip(title)
         self._buttons[key].setChecked(True)
-        self._buttons[key].setFocus(Qt.FocusReason.OtherFocusReason)
+        if self.focusWidget() in self._buttons.values():
+            self._buttons[key].setFocus(Qt.FocusReason.OtherFocusReason)
         for name, button in self._buttons.items():
-            button.setIcon(icon(name, "#a0e3d1" if name == key else "#b0c6c4"))
+            button.setIcon(icon(name, "#9debd8" if name == key else "#abbdd1"))
         self.statusBar().showMessage(f"DataFlow {__version__}")
 
     def _refresh_activity(self):

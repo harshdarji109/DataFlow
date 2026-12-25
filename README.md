@@ -206,13 +206,15 @@ for details and boundaries. No new dependency installation is required.
 
 ## Stage F: release, verification and academic documentation
 
-- Extract `dist\DataFlow-Windows-x64.zip` and open `DataFlow\DataFlow.exe`.
+- After a local build, open `dist\DataFlow\DataFlow.exe`. For distribution,
+  extract `dist\DataFlow-Windows-x64.zip` and open `DataFlow\DataFlow.exe`.
   Copy the **entire** DataFlow folder, including `_internal`, to another Windows
   x64 PC; Python, VS Code and separate database servers are not needed there.
 - To rebuild locally, double-click `Build-DataFlow.cmd` with the development
-  environment already installed. The build extracts the ZIP to a temporary folder
+  environment already installed and the packaged app closed. The build extracts the ZIP to a temporary folder
   and verifies sales, attendance, exports, joins, scheduling and an isolated Qt launch. See
-  `build-release.log` and `dist/release-check.json`.
+  `build-release.log` and `dist/release-check.json`. A passing build refreshes
+  both the ZIP and the runnable folder.
   To override a deeply nested staging location, set `DATAFLOW_STAGING_ROOT`
   to a short writable folder or pass `-StagingRoot` to `build-release.ps1`.
 - Run `Benchmark-DataFlow.cmd` to measure 600, 6,000 and 30,000 generated rows

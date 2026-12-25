@@ -70,6 +70,38 @@ try {
     $null = New-Item -ItemType Directory -Path $Output -Force
     if (-not $VerifyArchive) {
         Copy-Item -LiteralPath $archive -Destination $Output -Force
+        $outputDirectory = (Resolve-Path -LiteralPath $Output).Path
+        $publication = Join-Path $outputDirectory ([IO.Path]::GetFileName($staging))
+        $null = New-Item -ItemType Directory -Path $publication
+        $installed = Join-Path $outputDirectory 'DataFlow'
+        $pending = Join-Path $publication 'DataFlow'
+        $previous = Join-Path $publication 'previous'
+        $published = $false
+        try {
+            Copy-Item -LiteralPath $runDirectory -Destination $pending -Recurse
+            if (Test-Path -LiteralPath $installed) {
+                [IO.Directory]::Move($installed, $previous)
+            }
+            try {
+                [IO.Directory]::Move($pending, $installed)
+                $published = $true
+            }
+            catch {
+                if (Test-Path -LiteralPath $previous) {
+                    [IO.Directory]::Move($previous, $installed)
+                }
+                throw
+            }
+        }
+        finally {
+            $resolvedPublication = (Resolve-Path -LiteralPath $publication).Path
+            if ($resolvedPublication -eq $publication -and
+                [IO.Path]::GetDirectoryName($resolvedPublication) -eq $outputDirectory -and
+                ($published -or -not (Test-Path -LiteralPath $previous))) {
+                Remove-Item -LiteralPath $resolvedPublication -Recurse -Force
+            }
+        }
+        Write-Host "Packaged app updated at $installed"
     }
     Copy-Item -LiteralPath $report -Destination $Output -Force
     Write-Host "Release acceptance passed. Report saved to $Output"
