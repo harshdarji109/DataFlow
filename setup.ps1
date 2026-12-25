@@ -98,10 +98,13 @@ if (-not $VerifyOnly) {
 if ($LASTEXITCODE -ne 0) { throw "Dependency compatibility check failed." }
 & $venvPython main.py --check-environment
 if ($LASTEXITCODE -ne 0) { throw "Environment diagnostics failed." }
-& $venvPython main.py --smoke-test
-if ($LASTEXITCODE -ne 0) { throw "Desktop launch check failed." }
 $previousQtPlatform = $env:QT_QPA_PLATFORM
 try {
+    # The desktop preflight should use the same Windows fonts and Qt backend as the app.
+    $env:QT_QPA_PLATFORM = "windows"
+    & $venvPython main.py --smoke-test
+    if ($LASTEXITCODE -ne 0) { throw "Desktop launch check failed." }
+
     $env:QT_QPA_PLATFORM = "offscreen"
     & $venvPython -m pytest -q
     if ($LASTEXITCODE -ne 0) { throw "Automated tests failed." }

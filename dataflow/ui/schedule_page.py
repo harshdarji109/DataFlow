@@ -17,8 +17,7 @@ from dataflow.engine.scheduler import execute_due
 from dataflow.storage.pipelines import PipelineStore
 from dataflow.storage.schedules import ScheduleStore, utc_text
 from dataflow.ui.data_widgets import DataPage, data_table, fill_table
-from dataflow.ui.pages import PAGES, card, fields, label
-from dataflow.ui.projects import _button
+from dataflow.ui.pages import PAGES, card, fields, label, make_button
 
 
 def local_time(text):
@@ -35,7 +34,7 @@ class SchedulePage(DataPage):
         self.schedules = []
         panel = card()
         layout = QVBoxLayout(panel)
-        layout.setContentsMargins(18, 18, 18, 18)
+        layout.setContentsMargins(20, 20, 20, 20)
         layout.addWidget(label("Schedule a saved pipeline version", "sectionHeading"))
         self.version = QComboBox()
         self.when = QDateTimeEdit(QDateTime.currentDateTime().addSecs(60))
@@ -56,7 +55,7 @@ class SchedulePage(DataPage):
                 True,
             )
         )
-        self.add = _button("Save schedule", "saveSchedule", self._add, primary=True)
+        self.add = make_button("Save schedule", "saveSchedule", self._add, primary=True)
         layout.addWidget(self.add)
         layout.addWidget(self.notice)
         self.content.addWidget(panel)
@@ -64,12 +63,12 @@ class SchedulePage(DataPage):
         tabs.setAccessibleName("Schedules and history")
         panel = card()
         layout = QVBoxLayout(panel)
-        layout.setContentsMargins(18, 18, 18, 18)
+        layout.setContentsMargins(20, 20, 20, 20)
         self.selection = QComboBox()
         row = QHBoxLayout()
         row.addWidget(self.selection, 1)
-        self.enable = _button("Enable", "enableSchedule", lambda: self._enable(True))
-        self.disable = _button("Disable", "disableSchedule", lambda: self._enable(False))
+        self.enable = make_button("Enable", "enableSchedule", lambda: self._enable(True))
+        self.disable = make_button("Disable", "disableSchedule", lambda: self._enable(False))
         row.addWidget(self.enable)
         row.addWidget(self.disable)
         layout.addLayout(row)
@@ -78,7 +77,7 @@ class SchedulePage(DataPage):
         tabs.addTab(panel, "Saved schedules")
         panel = card()
         layout = QVBoxLayout(panel)
-        layout.setContentsMargins(18, 18, 18, 18)
+        layout.setContentsMargins(20, 20, 20, 20)
         self.history = data_table("scheduleHistory", 210)
         layout.addWidget(self.history)
         tabs.addTab(panel, "Execution history")

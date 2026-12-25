@@ -2,14 +2,13 @@
 
 from decimal import localcontext
 
-from PySide6.QtCore import QRectF, Qt
+from PySide6.QtCore import QLineF, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QComboBox, QHBoxLayout, QToolTip, QVBoxLayout, QWidget
 
 from dataflow.storage.analytics import AnalyticsStore
 from dataflow.ui.data_widgets import DataPage, data_table, fill_table
-from dataflow.ui.pages import PAGES, card, fields, label
-from dataflow.ui.projects import _button
+from dataflow.ui.pages import PAGES, card, fields, label, make_button
 
 
 class BarChart(QWidget):
@@ -19,7 +18,7 @@ class BarChart(QWidget):
         super().__init__()
         self.values = []
         self.regions = []
-        self.setMinimumHeight(260)
+        self.setMinimumSize(260, 280)
         self.setMouseTracking(True)
 
     def set_values(self, values):
@@ -38,35 +37,33 @@ class BarChart(QWidget):
             )
             return
         max_abs = max(abs(v) for _, v in data) or 1
-        top = 12
-        height = max(20, (self.height() - 24) / len(data))
+        top = 8
+        height = min(36, (self.height() - 16) / len(data))
         left = min(180, self.width() * 0.30)
-        right = self.width() - 90
+        right = self.width() - 96
         zero = left + (right - left) / 2 if any(v < 0 for _, v in data) else left
         extent = min(zero - left, right - zero) if zero > left else right - left
-        painter.setPen(QPen(QColor("#cfdfda")))
-        painter.drawLine(QRectF(zero, top, 1, height * len(data)).topLeft(),
-                         QRectF(zero, top, 1, height * len(data)).bottomLeft())
+        painter.setPen(QColor("#dce4ed"))
+        painter.drawLine(QLineF(zero, top, zero, top + height * len(data)))
         for i, (name, value) in enumerate(data):
             y = top + i * height
-            painter.setPen(QColor("#17394a"))
+            painter.setPen(QColor("#18283a"))
             painter.drawText(
-                QRectF(4, y, left - 9, height),
+                QRectF(0, y, left - 8, height),
                 Qt.AlignmentFlag.AlignVCenter,
                 painter.fontMetrics().elidedText(name, Qt.TextElideMode.ElideRight, int(left - 12)),
             )
             width = float(value / max_abs) * extent
-            rect = QRectF(min(zero, zero + width), y + 5, max(1, abs(width)), max(8, height - 10))
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor("#087563") if value >= 0 else QColor("#a66543"))
-            painter.drawRoundedRect(rect, 4, 4)
-            painter.setPen(QPen(QColor("#17394a")))
+            if value:
+                rect = QRectF(min(zero, zero + width), y + (height - 12) / 2, abs(width), 12)
+                painter.fillRect(rect, QColor("#007867") if value > 0 else QColor("#8194a9"))
+                self.regions.append((rect, name, value))
+            painter.setPen(QPen(QColor("#52637a")))
             painter.drawText(
-                QRectF(right + 5, y, 85, height),
-                Qt.AlignmentFlag.AlignVCenter,
+                QRectF(right + 8, y, 88, height),
+                Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
                 painter.fontMetrics().elidedText(str(value), Qt.TextElideMode.ElideRight, 82),
             )
-            self.regions.append((rect, name, value))
 
     def mouseMoveEvent(self, event):
         for rect, name, value in self.regions:
@@ -89,7 +86,7 @@ class DashboardPage(DataPage):
         self.loading = False
         panel = card()
         l = QVBoxLayout(panel)
-        l.setContentsMargins(18, 18, 18, 18)
+        l.setContentsMargins(20, 20, 20, 20)
         self.selection = QComboBox()
         self.selection.setObjectName("dashboardRun")
         l.addLayout(fields(("Completed run", self.selection)))
@@ -116,14 +113,14 @@ class DashboardPage(DataPage):
             ("Filter value", self.filter_value),
         ]:
             settings.addLayout(fields((name, w)))
-        self.apply = _button("Update dashboard", "updateDashboard", self._calculate, primary=True)
+        self.apply = make_button("Update dashboard", "updateDashboard", self._calculate, primary=True)
         settings.addWidget(self.apply)
         settings.addStretch()
         l.addWidget(self.notice)
         self.content.addWidget(panel)
         metrics = card()
         ml = QHBoxLayout(metrics)
-        ml.setContentsMargins(18, 18, 18, 18)
+        ml.setContentsMargins(20, 20, 20, 20)
         self.metrics = []
         for title in ("Rows matching filter", "Aggregate value", "Skipped nonnumeric"):
             col = QVBoxLayout()
@@ -135,8 +132,8 @@ class DashboardPage(DataPage):
         self.content.addWidget(metrics)
         graph = card()
         gl = QVBoxLayout(graph)
-        gl.setContentsMargins(18, 18, 18, 18)
-        gl.addWidget(label("Top groups (up to 10)", "sectionHeading"))
+        gl.setContentsMargins(20, 20, 20, 20)
+        gl.addWidget(label("Top 10 groups", "sectionHeading"))
         self.chart = BarChart()
         gl.addWidget(self.chart)
         summary = QHBoxLayout()
@@ -146,13 +143,13 @@ class DashboardPage(DataPage):
         self.content.addLayout(summary)
         details = card()
         dl = QVBoxLayout(details)
-        dl.setContentsMargins(18, 18, 18, 18)
+        dl.setContentsMargins(20, 20, 20, 20)
         dl.addWidget(label("Grouped results", "sectionHeading"))
         self.table = data_table("dashboardTable", 220)
         dl.addWidget(self.table)
         paging = QHBoxLayout()
-        self.previous = _button("Previous", "previousDashboardPage", lambda: self._show_page(-1))
-        self.next = _button("Next", "nextDashboardPage", lambda: self._show_page(1))
+        self.previous = make_button("Previous", "previousDashboardPage", lambda: self._show_page(-1))
+        self.next = make_button("Next", "nextDashboardPage", lambda: self._show_page(1))
         self.page_label = label("", "cardText")
         paging.addWidget(self.previous)
         paging.addWidget(self.page_label)

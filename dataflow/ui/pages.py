@@ -1,4 +1,4 @@
-"""Page registry, overview and honest placeholders for future features."""
+"""Page registry and shared desktop widgets."""
 
 from dataclasses import dataclass
 
@@ -21,53 +21,36 @@ from dataflow.ui.icons import icon
 class PageInfo:
     title: str
     description: str
-    empty_title: str = ""
-    empty_detail: str = ""
 
 
 PAGES = {
-    "overview": PageInfo("Overview", "Manage your data projects and processing workflows."),
-    "projects": PageInfo(
-        "Projects",
-        "Organize datasets, pipelines and results in local workspaces.",
-    ),
+    "overview": PageInfo("Overview", "Review the latest run and open project files"),
+    "projects": PageInfo("Projects", "Manage local workspaces for sources, pipelines, and results"),
     "import": PageInfo(
         "Import data",
-        "Connect structured data sources and inspect their contents.",
-        "Data import is coming next",
-        "CSV and Excel import will be available in the ingestion phases.",
+        "Preview and save sources from CSV, XLSX, JSON, Parquet, or SQLite",
     ),
     "profile": PageInfo(
         "Data profile",
-        "Understand the structure and quality of your datasets.",
-        "No dataset to profile",
-        "Inspect missing values, duplicate rows and data types once data import is available.",
+        "Inspect missing values, duplicates, and column types",
     ),
-    "joins": PageInfo("Dataset joins", "Combine two saved datasets and inspect key conflicts."),
+    "joins": PageInfo("Dataset joins", "Match two saved sources and inspect key conflicts"),
     "pipelines": PageInfo(
         "Pipelines",
-        "Build reusable rules to clean, validate and transform your data.",
-        "Pipeline engine ready",
-        "The processing rules and pipeline runner are implemented. The desktop pipeline editor and run controls will be introduced in Stage D.",
+        "Build and save rules to clean, validate, and transform a source",
     ),
     "history": PageInfo(
         "Run history",
-        "Review pipeline execution, results and rejected records.",
-        "No completed runs",
-        "Run history will become available once pipeline execution and storage are implemented.",
+        "Run a saved pipeline and inspect its step log, accepted rows, and exclusions",
     ),
-    "schedules": PageInfo("Schedules", "Schedule saved pipeline versions and review automatic runs."),
+    "schedules": PageInfo("Schedules", "Set run times for saved pipelines and check past executions"),
     "dashboard": PageInfo(
         "Dashboard",
-        "Explore processed datasets through interactive charts and summaries.",
-        "No analytical results yet",
-        "Dashboards will use actual processed data after the analytics engine is implemented.",
+        "Group, filter, and summarize accepted rows from a completed run",
     ),
     "reports": PageInfo(
         "Reports & exports",
-        "Export cleaned data, review records and quality reports.",
-        "No reports to export",
-        "Report generation and file export will be available after pipeline execution.",
+        "Save clean data, review records, or a quality report from a completed run",
     ),
 }
 
@@ -80,14 +63,19 @@ def label(text, role, wrap=False):
     return widget
 
 
-def action(text, name, page, navigate, primary=False):
+def make_button(text, name, callback, *, primary=False):
     button = QPushButton(text)
     button.setObjectName(name)
     button.setProperty("role", "primary" if primary else "secondary")
     button.setCursor(Qt.CursorShape.PointingHandCursor)
     button.setMinimumHeight(36)
+    button.clicked.connect(callback)
+    return button
+
+
+def action(text, name, page, navigate, primary=False):
+    button = make_button(text, name, lambda: navigate(page), primary=primary)
     button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-    button.clicked.connect(lambda: navigate(page))
     return button
 
 
@@ -108,10 +96,8 @@ def fields(*entries):
         caption.setBuddy(widget)
         widget.setAccessibleName(text)
         if isinstance(widget, QComboBox):
+            # The default size policy honors this minimum without a Qt resize timer.
             widget.setMinimumContentsLength(10)
-            widget.setSizeAdjustPolicy(
-                QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
-            )
         column.addWidget(caption)
         column.addWidget(widget)
         row.addLayout(column, 1)
@@ -123,7 +109,7 @@ def icon_tile(key, size=48):
     tile.setObjectName("iconTile")
     tile.setAlignment(Qt.AlignmentFlag.AlignCenter)
     tile.setFixedSize(size, size)
-    tile.setPixmap(icon(key, "#00786f", 24).pixmap(QSize(24, 24)))
+    tile.setPixmap(icon(key, "#52637a", 18).pixmap(QSize(18, 18)))
     return tile
 
 
@@ -151,32 +137,4 @@ class Page(QWidget):
             self.content.addLayout(header)
         outer.addWidget(body, 1)
         outer.addStretch(0)
-
-
-class PlaceholderPage(Page):
-    """Navigable placeholder until its actual functionality is approved."""
-
-    def __init__(self, key, page, navigate):
-        super().__init__(page)
-        self.setObjectName(f"{key}Page")
-        empty = card()
-        layout = QVBoxLayout(empty)
-        layout.setContentsMargins(36, 44, 36, 44)
-        layout.setSpacing(12)
-        layout.setAlignment(Qt.AlignmentFlag.AlignHCenter)
-        layout.addWidget(icon_tile(key, 60), alignment=Qt.AlignmentFlag.AlignHCenter)
-        heading = label(page.empty_title, "emptyHeading", True)
-        heading.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(heading)
-        detail = label(page.empty_detail, "cardText", True)
-        detail.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        detail.setMaximumWidth(520)
-        layout.addWidget(detail, alignment=Qt.AlignmentFlag.AlignHCenter)
-        layout.addSpacing(6)
-        layout.addWidget(
-            action("Go to projects", f"back_{key}", "projects", navigate),
-            alignment=Qt.AlignmentFlag.AlignHCenter,
-        )
-        self.content.addWidget(empty)
-        self.content.addStretch()
 

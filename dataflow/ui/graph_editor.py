@@ -20,8 +20,7 @@ from PySide6.QtWidgets import (
 
 from dataflow.engine.dataset import Dataset
 from dataflow.engine.pipeline import order_steps, validate_pipeline
-from dataflow.ui.pages import label
-from dataflow.ui.projects import _button
+from dataflow.ui.pages import label, make_button
 from dataflow.ui.step_dialog import StepDialog
 
 
@@ -188,13 +187,13 @@ class GraphEditor(QDialog):
         row.addWidget(label("To", "cardText"))
         row.addWidget(self.end, 1)
         row.addWidget(
-            _button(
+            make_button(
                 "Connect",
                 "graphConnect",
                 lambda: self.connect_nodes(self.start.currentData(), self.end.currentData()),
             )
         )
-        row.addWidget(_button("Disconnect", "graphDisconnect", self._disconnect))
+        row.addWidget(make_button("Disconnect", "graphDisconnect", self._disconnect))
         layout.addLayout(row)
         row = QHBoxLayout()
         for title, name, callback in (
@@ -204,7 +203,7 @@ class GraphEditor(QDialog):
             ("Auto arrange", "graphArrange", self._arrange),
             ("Fit graph", "graphFit", self.canvas.fit_graph),
         ):
-            row.addWidget(_button(title, name, callback))
+            row.addWidget(make_button(title, name, callback))
         row.addStretch()
         layout.addLayout(row)
         layout.addWidget(self.canvas, 1)

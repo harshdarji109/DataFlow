@@ -8,8 +8,8 @@ from dataflow.engine.profiling import DATE_FORMATS, TYPES, profile_dataset
 from dataflow.engine.readers import ReaderError, fingerprint
 from dataflow.storage.sources import SourceStore
 from dataflow.ui.data_widgets import DataPage, data_table, fill_table
-from dataflow.ui.pages import PAGES, action, card, label
-from dataflow.ui.projects import OPERATION_ERRORS, _button
+from dataflow.ui.pages import PAGES, action, card, label, make_button
+from dataflow.ui.projects import OPERATION_ERRORS
 
 
 def scan_source(source, overrides):
@@ -31,18 +31,17 @@ class ProfilePage(DataPage):
         self.loading = False
         top = card()
         top_layout = QVBoxLayout(top)
-        top_layout.setContentsMargins(18, 18, 18, 18)
+        top_layout.setContentsMargins(20, 20, 20, 20)
         top_layout.addWidget(label("Dataset", "sectionHeading"))
         self.selection = QComboBox()
         self.selection.setObjectName("profileSource")
-        self.selection.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.selection.setMinimumContentsLength(18)
         self.selection.currentIndexChanged.connect(self._select_source)
         top_layout.addWidget(self.selection)
         self.path = label("", "cardText", True)
         top_layout.addWidget(self.path)
         actions = QHBoxLayout()
-        self.scan = _button("Run full scan", "runProfile", self._scan, primary=True)
+        self.scan = make_button("Run full scan", "runProfile", self._scan, primary=True)
         self.import_button = action("Import data", "profileImport", "import", navigate)
         self.back = action("Go to projects", "back_profile", "projects", navigate)
         actions.addWidget(self.scan)
@@ -55,7 +54,7 @@ class ProfilePage(DataPage):
 
         self.summary = card()
         summary_layout = QHBoxLayout(self.summary)
-        summary_layout.setContentsMargins(18, 20, 18, 20)
+        summary_layout.setContentsMargins(20, 20, 20, 20)
         self.metrics = []
         for title in ("Rows scanned", "Columns", "Duplicate rows", "Missing cells"):
             metric = QVBoxLayout()
@@ -67,7 +66,7 @@ class ProfilePage(DataPage):
         self.content.addWidget(self.summary)
         columns_card = card()
         columns_layout = QVBoxLayout(columns_card)
-        columns_layout.setContentsMargins(18, 18, 18, 18)
+        columns_layout.setContentsMargins(20, 20, 20, 20)
         columns_layout.addWidget(label("Column quality", "sectionHeading"))
         columns_layout.addWidget(label(
             "Select a column to see examples and adjust its expected type.", "cardText", True
@@ -79,7 +78,7 @@ class ProfilePage(DataPage):
 
         details = card()
         details_layout = QVBoxLayout(details)
-        details_layout.setContentsMargins(18, 18, 18, 18)
+        details_layout.setContentsMargins(20, 20, 20, 20)
         self.column_title = label("Column details", "sectionHeading", True)
         details_layout.addWidget(self.column_title)
         type_row = QHBoxLayout()
@@ -93,7 +92,7 @@ class ProfilePage(DataPage):
         formats = ("YYYY-MM-DD", "DD/MM/YYYY", "MM/DD/YYYY", "DD-MM-YYYY", "YYYY/MM/DD")
         for display, value in zip(formats, DATE_FORMATS, strict=True):
             self.date_format.addItem(display, value)
-        self.save_type = _button("Save type and rescan", "saveType", self._save_type)
+        self.save_type = make_button("Save type and rescan", "saveType", self._save_type)
         type_row.addWidget(self.kind, 1)
         type_row.addWidget(self.date_format, 1)
         details_layout.addLayout(type_row)
@@ -107,7 +106,7 @@ class ProfilePage(DataPage):
         self.content.addLayout(inspection)
         duplicates = card()
         dup_layout = QVBoxLayout(duplicates)
-        dup_layout.setContentsMargins(18, 18, 18, 18)
+        dup_layout.setContentsMargins(20, 20, 20, 20)
         dup_layout.addWidget(label("Exact duplicate examples", "sectionHeading"))
         self.duplicates = data_table("duplicateExamples", 145)
         dup_layout.addWidget(self.duplicates)

@@ -18,8 +18,8 @@ from dataflow.engine.profiling import suggest_type
 from dataflow.engine.readers import ReaderError, ReadOptions, fingerprint, preview_dataset
 from dataflow.storage.sources import SourceStore
 from dataflow.ui.data_widgets import DataPage, data_table, fill_table
-from dataflow.ui.pages import PAGES, action, card, fields, label
-from dataflow.ui.projects import OPERATION_ERRORS, _button
+from dataflow.ui.pages import PAGES, action, card, fields, label, make_button
+from dataflow.ui.projects import OPERATION_ERRORS
 
 DELIMITERS = {"Comma (,)": ",", "Semicolon (;)": ";", "Tab": "\t", "Pipe (|)": "|"}
 
@@ -46,15 +46,12 @@ class ImportPage(DataPage):
         self.back = action("Go to projects", "back_import", "projects", navigate)
         settings = card()
         layout = QVBoxLayout(settings)
-        layout.setContentsMargins(18, 18, 18, 18)
+        layout.setContentsMargins(20, 20, 20, 20)
         layout.setSpacing(12)
         layout.addWidget(label("Choose a source", "sectionHeading"))
         form = QFormLayout()
         self.sources = QComboBox()
         self.sources.setObjectName("savedSources")
-        self.sources.setSizeAdjustPolicy(
-            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
-        )
         self.sources.setMinimumContentsLength(18)
         self.sources.currentIndexChanged.connect(self._select_saved)
         form.addRow("Saved source", self.sources)
@@ -64,7 +61,7 @@ class ImportPage(DataPage):
         self.path.textChanged.connect(self._path_changed)
         path_row = QHBoxLayout()
         path_row.addWidget(self.path, 1)
-        self.browse = _button("Browse…", "browseSource", self._browse)
+        self.browse = make_button("Browse…", "browseSource", self._browse)
         path_row.addWidget(self.browse)
         form.addRow("File", path_row)
         self.encoding = QComboBox()
@@ -80,11 +77,8 @@ class ImportPage(DataPage):
         self.header.setSpecialValueText("No header")
         self.sheet = QComboBox()
         self.sheet.setObjectName("sheetSelect")
-        self.sheet.setSizeAdjustPolicy(
-            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
-        )
         self.sheet.setMinimumContentsLength(10)
-        self.load_sheets = _button("Load sheets / tables", "loadSheets", self._load_sheets)
+        self.load_sheets = make_button("Load sheets / tables", "loadSheets", self._load_sheets)
         sheet_row = QHBoxLayout()
         sheet_row.addWidget(self.sheet, 1)
         sheet_row.addWidget(self.load_sheets)
@@ -98,9 +92,9 @@ class ImportPage(DataPage):
         )
         layout.addWidget(self.hint)
         buttons = QHBoxLayout()
-        self.preview_button = _button("Preview file", "previewSource", self._preview, primary=True)
-        self.save_button = _button("Save source", "saveSource", self._save)
-        self.profile_button = _button(
+        self.preview_button = make_button("Preview file", "previewSource", self._preview, primary=True)
+        self.save_button = make_button("Save source", "saveSource", self._save)
+        self.profile_button = make_button(
             "Go to data profile", "goProfile", lambda: open_profile(self.source_id)
         )
         for button in (self.preview_button, self.save_button, self.profile_button):
@@ -112,7 +106,7 @@ class ImportPage(DataPage):
         self.content.addWidget(settings)
         preview_card = card()
         preview_layout = QVBoxLayout(preview_card)
-        preview_layout.setContentsMargins(18, 18, 18, 18)
+        preview_layout.setContentsMargins(20, 20, 20, 20)
         preview_layout.addWidget(label("Data preview", "sectionHeading"))
         self.preview_detail = label("Choose a file to inspect up to 100 records.", "cardText", True)
         preview_layout.addWidget(self.preview_detail)

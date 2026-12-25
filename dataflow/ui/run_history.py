@@ -9,8 +9,7 @@ from dataflow.engine.runner import execute
 from dataflow.storage.analytics import AnalyticsStore
 from dataflow.storage.pipelines import PipelineStore
 from dataflow.ui.data_widgets import DataPage, data_table, fill_table
-from dataflow.ui.pages import PAGES, card, fields, label
-from dataflow.ui.projects import _button
+from dataflow.ui.pages import PAGES, card, fields, label, make_button
 
 
 class RunTask(QThread):
@@ -55,14 +54,14 @@ class RunHistoryPage(DataPage):
         top.setSpacing(16)
         execution = card()
         l = QVBoxLayout(execution)
-        l.setContentsMargins(18, 18, 18, 18)
+        l.setContentsMargins(20, 20, 20, 20)
         l.addWidget(label("Run a pipeline", "sectionHeading"))
         self.versions = QComboBox()
         self.versions.setObjectName("runVersion")
         l.addLayout(fields(("Saved version", self.versions)))
         row = QHBoxLayout()
-        self.start = _button("Run pipeline", "startRun", self._start, primary=True)
-        self.cancel = _button("Cancel run", "cancelRun", self._cancel)
+        self.start = make_button("Run pipeline", "startRun", self._start, primary=True)
+        self.cancel = make_button("Cancel run", "cancelRun", self._cancel)
         row.addWidget(self.start)
         row.addWidget(self.cancel)
         row.addStretch()
@@ -77,7 +76,7 @@ class RunHistoryPage(DataPage):
         top.addWidget(execution, 1)
         history = card()
         l = QVBoxLayout(history)
-        l.setContentsMargins(18, 18, 18, 18)
+        l.setContentsMargins(20, 20, 20, 20)
         l.addWidget(label("Inspect a run", "sectionHeading"))
         self.selection = QComboBox()
         self.selection.setObjectName("runSelection")
@@ -85,10 +84,10 @@ class RunHistoryPage(DataPage):
         self.summary = label("Select a run", "cardText", True)
         l.addWidget(self.summary)
         row = QHBoxLayout()
-        self.dashboard = _button(
+        self.dashboard = make_button(
             "View dashboard", "runDashboard", lambda: view_dashboard(self.selection.currentData())
         )
-        self.reports = _button(
+        self.reports = make_button(
             "Export results", "runReports", lambda: view_reports(self.selection.currentData())
         )
         row.addWidget(self.dashboard)
@@ -107,7 +106,7 @@ class RunHistoryPage(DataPage):
         ]:
             section = card()
             sl = QVBoxLayout(section)
-            sl.setContentsMargins(18, 18, 18, 18)
+            sl.setContentsMargins(20, 20, 20, 20)
             sl.addWidget(label(detail, "cardText"))
             if attr == "review_table":
                 self.review_filter = QComboBox()

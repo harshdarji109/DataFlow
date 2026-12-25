@@ -9,8 +9,7 @@ from dataflow.reports.quality_report import export_quality
 from dataflow.storage.analytics import AnalyticsStore
 from dataflow.storage.metadata import ProjectError
 from dataflow.ui.data_widgets import DataPage
-from dataflow.ui.pages import PAGES, card, fields, label
-from dataflow.ui.projects import _button
+from dataflow.ui.pages import PAGES, card, fields, label, make_button
 
 
 class ReportsPage(DataPage):
@@ -19,7 +18,7 @@ class ReportsPage(DataPage):
         self.runs = []
         panel = card()
         l = QVBoxLayout(panel)
-        l.setContentsMargins(18, 18, 18, 18)
+        l.setContentsMargins(20, 20, 20, 20)
         l.addWidget(label("Export completed results", "sectionHeading"))
         self.selection = QComboBox()
         self.selection.setObjectName("exportRun")
@@ -32,7 +31,7 @@ class ReportsPage(DataPage):
         l.addLayout(fields(("Contents", self.kind), ("File format", self.format)))
         self.summary = label("", "cardText", True)
         l.addWidget(self.summary)
-        self.export = _button(
+        self.export = make_button(
             "Choose location and export", "exportResults", self._export, primary=True
         )
         actions = QHBoxLayout()

@@ -29,7 +29,7 @@ from dataflow.ui.icons import icon
 from dataflow.ui.import_page import ImportPage
 from dataflow.ui.join_page import JoinPage
 from dataflow.ui.overview import OverviewPage
-from dataflow.ui.pages import PAGES, PlaceholderPage
+from dataflow.ui.pages import PAGES
 from dataflow.ui.pipeline_page import PipelinePage
 from dataflow.ui.profile_page import ProfilePage
 from dataflow.ui.projects import ProjectsPage
@@ -118,8 +118,8 @@ class MainWindow(QMainWindow):
         sidebar.setObjectName("sidebar")
         sidebar.setFixedWidth(216)
         layout = QVBoxLayout(sidebar)
-        layout.setContentsMargins(14, 20, 14, 16)
-        layout.setSpacing(3)
+        layout.setContentsMargins(16, 20, 16, 16)
+        layout.setSpacing(4)
 
         brand = QWidget()
         brand_layout = QHBoxLayout(brand)
@@ -137,7 +137,7 @@ class MainWindow(QMainWindow):
         layout.addSpacing(16)
 
         for group, keys in NAV_GROUPS:
-            heading = QLabel(group.upper())
+            heading = QLabel(group)
             heading.setObjectName("navGroup")
             layout.addWidget(heading)
             for key in keys:
@@ -149,7 +149,7 @@ class MainWindow(QMainWindow):
                 button.setCheckable(True)
                 button.setIcon(icon(key, "#abbdd1"))
                 button.setIconSize(QSize(18, 18))
-                button.setMinimumHeight(34)
+                button.setMinimumHeight(32)
                 button.setCursor(Qt.CursorShape.PointingHandCursor)
                 button.clicked.connect(lambda _checked=False, page=key: self.navigate(page))
                 self._buttons[key] = button
@@ -158,9 +158,6 @@ class MainWindow(QMainWindow):
             layout.addSpacing(8)
 
         layout.addStretch()
-        local = QLabel("Local workspace")
-        local.setObjectName("sidebarFooterTitle")
-        layout.addWidget(local)
         return sidebar
 
     def _make_workspace(self):
@@ -172,10 +169,10 @@ class MainWindow(QMainWindow):
 
         toolbar = QFrame()
         toolbar.setObjectName("toolbar")
-        toolbar.setFixedHeight(58)
+        toolbar.setFixedHeight(56)
         bar = QHBoxLayout(toolbar)
         bar.setContentsMargins(28, 0, 28, 0)
-        bar.setSpacing(10)
+        bar.setSpacing(8)
         self.section_label = QLabel()
         self.section_label.setObjectName("breadcrumbParent")
         bar.addWidget(self.section_label)
@@ -197,49 +194,36 @@ class MainWindow(QMainWindow):
 
         self.stack = QStackedWidget()
         self.stack.setObjectName("pageStack")
-        for key, page in PAGES.items():
-            if key == "overview":
-                content = OverviewPage(
-                    self.navigate, self.open_source_profile, self.open_pipeline, self.try_sample
-                )
-            elif key == "projects":
-                content = ProjectsPage(
-                    self.store, self.default_workspace, self.navigate, self.set_active_project
-                )
-            elif key == "import":
-                content = ImportPage(self.navigate, self.open_source_profile)
-            elif key == "profile":
-                content = ProfilePage(self.navigate)
-            elif key == "joins":
-                content = JoinPage(self.navigate)
-            elif key == "pipelines":
-                content = PipelinePage(self.navigate, self.start_pipeline)
-            elif key == "history":
-                content = RunHistoryPage(
-                    self.navigate,
-                    lambda run_id: self.open_run_page("dashboard", run_id),
-                    lambda run_id: self.open_run_page("reports", run_id),
-                    lambda: (
-                        self._pages.get("schedules") is not None and self._pages["schedules"].busy
-                    ),
-                )
-                content.runs_changed.connect(self._refresh_overview)
-            elif key == "schedules":
-                content = SchedulePage(
-                    self.store,
-                    lambda: any(
-                        self._pages[k].busy
-                        for k in DATA_PAGES
-                        if k != "schedules" and k in self._pages
-                    ),
-                    self._schedule_changed,
-                )
-            elif key == "dashboard":
-                content = DashboardPage(self.navigate)
-            elif key == "reports":
-                content = ReportsPage()
-            else:
-                content = PlaceholderPage(key, page, self.navigate)
+        self._pages = {
+            "overview": OverviewPage(
+                self.navigate, self.open_source_profile, self.open_pipeline, self.try_sample
+            ),
+            "projects": ProjectsPage(
+                self.store, self.default_workspace, self.navigate, self.set_active_project
+            ),
+            "import": ImportPage(self.navigate, self.open_source_profile),
+            "profile": ProfilePage(self.navigate),
+            "joins": JoinPage(self.navigate),
+            "pipelines": PipelinePage(self.navigate, self.start_pipeline),
+            "history": RunHistoryPage(
+                self.navigate,
+                lambda run_id: self.open_run_page("dashboard", run_id),
+                lambda run_id: self.open_run_page("reports", run_id),
+                lambda: "schedules" in self._pages and self._pages["schedules"].busy,
+            ),
+            "schedules": SchedulePage(
+                self.store,
+                lambda: any(
+                    self._pages[key].busy for key in DATA_PAGES
+                    if key != "schedules" and key in self._pages
+                ),
+                self._schedule_changed,
+            ),
+            "dashboard": DashboardPage(self.navigate),
+            "reports": ReportsPage(),
+        }
+        self._pages["history"].runs_changed.connect(self._refresh_overview)
+        for key, content in self._pages.items():
             scroll = QScrollArea()
             scroll.setObjectName(f"scroll_{key}")
             scroll.viewport().setObjectName("pageViewport")
@@ -247,7 +231,6 @@ class MainWindow(QMainWindow):
             scroll.setWidgetResizable(True)
             scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
             scroll.setWidget(content)
-            self._pages[key] = content
             self._scroll_areas[key] = scroll
             self.stack.addWidget(scroll)
         layout.addWidget(self.stack, 1)

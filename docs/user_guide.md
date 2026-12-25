@@ -1,11 +1,11 @@
-# DataFlow user guide (0.27.0)
+# DataFlow user guide
 
 ## Installation and first use
+
 On a Windows x64 PC, extract the distributed DataFlow folder and open
-DataFlow.exe. Keep the _internal folder beside the executable. No Python
-installation or database server is required for this distribution. It is an
-unsigned local application; obtain it from the project team and verify the
-source before running. Developers can use Setup-DataFlow.cmd and Run-DataFlow.cmd.
+`DataFlow.exe`. Keep the `_internal` folder beside the executable. The unsigned
+package includes its Python runtime and uses local databases. Developers can
+build it from source or use `Setup-DataFlow.cmd` and `Run-DataFlow.cmd`.
 
 ## Standard workflow
 
@@ -27,8 +27,7 @@ source before running. Developers can use Setup-DataFlow.cmd and Run-DataFlow.cm
    **Use the latest saved source on each run** for workflows that should use
    updates saved in **Import data**. This also applies to scheduled runs.
    Versions saved before source pinning continue to use the latest saved source.
-5. **Run:** execute a saved version. Watch progress and wait until completion.
-   Cancel cooperatively if required. In Run history select the run to inspect
+5. **Run history:** execute a saved version and follow its progress. Select a run to inspect
    accepted rows, exclusions, flags and step logs. The HTML quality report
    includes per-column quality statistics.
 6. **Dashboard:** choose a completed run, grouping, aggregation and optional
@@ -41,17 +40,34 @@ source before running. Developers can use Setup-DataFlow.cmd and Run-DataFlow.cm
 8. **Dataset joins:** select two saved sources and respective keys, choose a
    join mode and compute. Blank keys do not match; ambiguous duplicate keys
    are excluded and audited. Publish the joined data as a new source.
-9. **Visual graph:** arrange and connect processing rules; connections express
-   dependencies on a single working data set. Save the amended version.
+9. **Open graph:** arrange and connect processing rules in **Pipelines**.
+   Connections express dependencies on one working dataset. Apply the graph,
+   then save a new pipeline version.
 10. **Schedules:** select a saved version and start time; set repeat minutes or
     0 for once. Keep DataFlow running and inspect the occurrence history.
 
+## Import and profile details
+
+- Preview shows up to 100 records. For CSV, use header row 1 for the first
+  record or 0 for a file without headers. The reader preserves text IDs such
+  as `001`.
+- XLSX previews use cached formula results. Use **Load sheets / tables** to
+  choose a worksheet or a table in a closed, checkpointed SQLite database.
+- A full scan counts exact duplicates across whole rows. It treats blanks and
+  whitespace as missing and omits them from distinct counts. Column type and
+  date overrides are stored with the saved source.
+
 ## Guided demo
-Import sales.csv from the supplied samples; load the Sales example, preview,
-save and execute. Six input rows yield four accepted and two excluded, ten units
-and 430,000 paise (INR 4,300). Export and reopen a snapshot. Import attendance.xlsx
-to show sheet selection, retained student IDs and exclusions for missing/invalid
-values. The result is five input, three accepted, two excluded.
+
+Choose **Try sample project** on Overview to run the sales example. The run
+accepts four of six input rows. To check revenue, open **Dashboard**, group by
+**Product**, select **Revenue paise** as the measure, and choose **sum**. The
+expected total is 430,000 paise (INR 4,300).
+
+For the Excel workflow, import `samples/attendance.xlsx` and select the
+**Attendance** sheet. Load the Attendance example in **Pipelines**, then save
+and run it. The run accepts three of five input rows and retains text IDs
+such as `001`.
 
 ## Troubleshooting and recovery
 

@@ -15,7 +15,6 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLineEdit,
     QMessageBox,
-    QPushButton,
     QTableWidget,
     QTableWidgetItem,
     QTextEdit,
@@ -24,19 +23,9 @@ from PySide6.QtWidgets import (
 )
 
 from dataflow.storage.metadata import ProjectError, validate_project_fields
-from dataflow.ui.pages import PAGES, Page, card, icon_tile, label
+from dataflow.ui.pages import PAGES, Page, card, icon_tile, label, make_button
 
 OPERATION_ERRORS = (ProjectError, OSError, sqlite3.Error)
-
-
-def _button(text, name, callback, *, primary=False):
-    button = QPushButton(text)
-    button.setObjectName(name)
-    button.setProperty("role", "primary" if primary else "secondary")
-    button.setMinimumHeight(36)
-    button.setCursor(Qt.CursorShape.PointingHandCursor)
-    button.clicked.connect(callback)
-    return button
 
 
 def _status(project, active_id):
@@ -70,7 +59,7 @@ class ProjectDialog(QDialog):
         self.resize(590, 420)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 24, 24, 24)
-        layout.setSpacing(14)
+        layout.setSpacing(12)
         layout.addWidget(label("Edit project" if project else "Create a project", "emptyHeading"))
         layout.addWidget(
             label("Project metadata is saved locally in its workspace.", "cardText", True)
@@ -98,7 +87,7 @@ class ProjectDialog(QDialog):
         folder_row = QHBoxLayout()
         folder_row.addWidget(self.folder_input, 1)
         if project is None:
-            folder_row.addWidget(_button("Browse…", "browseFolderButton", self._browse))
+            folder_row.addWidget(make_button("Browse…", "browseFolderButton", self._browse))
         form.addRow("Workspace" if project else "Parent folder", folder_row)
         layout.addLayout(form)
         if project is None:
@@ -114,8 +103,8 @@ class ProjectDialog(QDialog):
 
         actions = QHBoxLayout()
         actions.addStretch()
-        actions.addWidget(_button("Cancel", "cancelProjectButton", self.reject))
-        save = _button(
+        actions.addWidget(make_button("Cancel", "cancelProjectButton", self.reject))
+        save = make_button(
             "Save changes" if project else "Create project",
             "saveProjectButton",
             self._save,
@@ -173,14 +162,14 @@ class ProjectsPage(Page):
         self.count_label = label("", "sectionHeading")
         top.addWidget(self.count_label)
         top.addStretch()
-        top.addWidget(_button("Open existing…", "openExistingButton", self._open_existing))
-        top.addWidget(_button("New project", "newProjectButton", self._new_project, primary=True))
+        top.addWidget(make_button("Open existing…", "openExistingButton", self._open_existing))
+        top.addWidget(make_button("New project", "newProjectButton", self._new_project, primary=True))
         self.content.addLayout(top)
 
         listing = card()
         listing_layout = QVBoxLayout(listing)
-        listing_layout.setContentsMargins(18, 16, 18, 16)
-        listing_layout.setSpacing(14)
+        listing_layout.setContentsMargins(20, 20, 20, 20)
+        listing_layout.setSpacing(12)
         filters = QHBoxLayout()
         self.search = QLineEdit()
         self.search.setObjectName("projectSearch")
@@ -197,8 +186,8 @@ class ProjectsPage(Page):
 
         self.empty = QWidget()
         empty_layout = QVBoxLayout(self.empty)
-        empty_layout.setContentsMargins(10, 22, 10, 22)
-        empty_layout.setSpacing(10)
+        empty_layout.setContentsMargins(12, 24, 12, 24)
+        empty_layout.setSpacing(8)
         empty_layout.addWidget(icon_tile("projects", 54), alignment=Qt.AlignmentFlag.AlignHCenter)
         self.empty_title = label("No projects yet", "emptyHeading")
         self.empty_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -237,8 +226,8 @@ class ProjectsPage(Page):
 
         self.details = card()
         detail_layout = QVBoxLayout(self.details)
-        detail_layout.setContentsMargins(20, 18, 20, 18)
-        detail_layout.setSpacing(10)
+        detail_layout.setContentsMargins(20, 20, 20, 20)
+        detail_layout.setSpacing(12)
         detail_layout.addWidget(label("Project details", "sectionHeading"))
         self.selected_title = label("", "cardHeading", True)
         detail_layout.addWidget(self.selected_title)
@@ -252,10 +241,10 @@ class ProjectsPage(Page):
         self.selection_notice = label("", "cardText", True)
         detail_layout.addWidget(self.selection_notice)
         row = QVBoxLayout()
-        self.open_button = _button("Open", "openProjectButton", self._open_selected, primary=True)
-        self.edit_button = _button("Edit", "editProjectButton", self._edit_selected)
-        self.archive_button = _button("Archive", "archiveProjectButton", self._archive_selected)
-        self.close_button = _button("Close project", "closeProjectButton", self._close_selected)
+        self.open_button = make_button("Open", "openProjectButton", self._open_selected, primary=True)
+        self.edit_button = make_button("Edit", "editProjectButton", self._edit_selected)
+        self.archive_button = make_button("Archive", "archiveProjectButton", self._archive_selected)
+        self.close_button = make_button("Close project", "closeProjectButton", self._close_selected)
         for button in (self.open_button, self.edit_button, self.archive_button, self.close_button):
             row.addWidget(button)
         detail_layout.addLayout(row)

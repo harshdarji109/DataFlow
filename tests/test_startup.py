@@ -1,8 +1,8 @@
-"""Verify desktop startup and Phase 2 navigation."""
+"""Verify desktop startup and navigation."""
 
 import pytest
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QLabel, QPushButton
+from PySide6.QtCore import QAbstractEventDispatcher, QObject, Qt
+from PySide6.QtWidgets import QApplication, QComboBox, QLabel, QPushButton
 
 from dataflow import __version__
 from dataflow.app import main
@@ -61,6 +61,18 @@ def test_window_starts(qtbot, tmp_path):
     assert window.current_page == "overview"
 
 
+def test_startup_dropdowns_do_not_request_precise_resize_timers(qtbot, tmp_path):
+    window = MainWindow(ProjectStore(tmp_path / "catalog.sqlite"), tmp_path / "projects")
+    qtbot.addWidget(window)
+    dispatcher = QAbstractEventDispatcher.instance()
+    for combo in window.findChildren(QComboBox):
+        for child in combo.findChildren(QObject):
+            assert not any(
+                timer.interval == 20 and timer.timerType == Qt.TimerType.PreciseTimer
+                for timer in dispatcher.registeredTimers(child)
+            ), combo.objectName()
+
+
 @pytest.fixture
 def window(qtbot, tmp_path):
     instance = MainWindow(ProjectStore(tmp_path / "catalog.sqlite"), tmp_path / "projects")
@@ -97,7 +109,7 @@ def test_overview_actions(qtbot, window, button_name, target):
     assert window._buttons[target].isChecked()
 
 
-def test_placeholder_project_link(qtbot, window):
+def test_profile_project_link(qtbot, window):
     window.navigate("profile")
     qtbot.mouseClick(window.findChild(QPushButton, "back_profile"), Qt.MouseButton.LeftButton)
     assert window.current_page == "projects"

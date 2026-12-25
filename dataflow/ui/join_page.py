@@ -5,8 +5,7 @@ from PySide6.QtWidgets import QComboBox, QHBoxLayout, QTabWidget, QVBoxLayout
 from dataflow.engine.joins import join_sources, save_join
 from dataflow.storage.sources import SourceStore
 from dataflow.ui.data_widgets import DataPage, data_table, fill_table
-from dataflow.ui.pages import PAGES, card, fields, label
-from dataflow.ui.projects import _button
+from dataflow.ui.pages import PAGES, card, fields, label, make_button
 
 
 class JoinPage(DataPage):
@@ -17,7 +16,7 @@ class JoinPage(DataPage):
         self.inputs = None
         panel = card()
         layout = QVBoxLayout(panel)
-        layout.setContentsMargins(18, 18, 18, 18)
+        layout.setContentsMargins(20, 20, 20, 20)
         self.left, self.right = QComboBox(), QComboBox()
         self.left_key, self.right_key = QComboBox(), QComboBox()
         self.mode = QComboBox()
@@ -34,8 +33,8 @@ class JoinPage(DataPage):
             )
         )
         row = QHBoxLayout()
-        self.preview = _button("Compute join", "computeJoin", self._compute, primary=True)
-        self.save = _button("Save joined source", "saveJoin", self._save)
+        self.preview = make_button("Compute join", "computeJoin", self._compute, primary=True)
+        self.save = make_button("Save joined source", "saveJoin", self._save)
         row.addWidget(self.preview)
         row.addWidget(self.save)
         row.addStretch()
@@ -50,7 +49,7 @@ class JoinPage(DataPage):
         ):
             section = card()
             sl = QVBoxLayout(section)
-            sl.setContentsMargins(18, 18, 18, 18)
+            sl.setContentsMargins(20, 20, 20, 20)
             sl.addWidget(label("First 100 records", "cardText"))
             table = data_table(attr, 210)
             setattr(self, attr, table)

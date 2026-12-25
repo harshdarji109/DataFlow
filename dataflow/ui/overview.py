@@ -1,5 +1,6 @@
 """The active project's latest results, activity, and saved assets."""
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QProgressBar, QSizePolicy, QVBoxLayout
 
 from dataflow.storage.analytics import AnalyticsStore
@@ -9,10 +10,10 @@ from dataflow.ui.pages import PAGES, Page, action, card, icon_tile, label
 from dataflow.ui.run_review import RunReviewDialog
 
 
-def _section(layout, title=None, *, padding=20):
+def _section(layout, title=None):
     frame = card()
     body = QVBoxLayout(frame)
-    body.setContentsMargins(padding, padding, padding, padding)
+    body.setContentsMargins(20, 20, 20, 20)
     body.setSpacing(8)
     if title:
         body.addWidget(label(title, "sectionHeading"))
@@ -29,26 +30,23 @@ class OverviewPage(Page):
         self.open_pipeline = open_pipeline
         self.project = self.run = self.source = self.version = None
 
-        hero = QFrame()
-        hero.setObjectName("overviewHero")
-        header = QVBoxLayout(hero)
-        header.setContentsMargins(28, 24, 28, 26)
-        header.setSpacing(6)
-        self.title = label("", "overviewTitle", True)
-        self.subtitle = label("", "overviewSubtitle", True)
+        header = QVBoxLayout()
+        header.setSpacing(4)
+        self.title = label("", "pageHeading", True)
+        self.subtitle = label("", "pageDescription", True)
         header.addWidget(self.title)
         header.addWidget(self.subtitle)
         self.start_actions = QFrame()
         actions = QHBoxLayout(self.start_actions)
         actions.setContentsMargins(0, 12, 0, 0)
-        actions.setSpacing(10)
+        actions.setSpacing(8)
         self.projects = action("Open projects", "openProjectsButton", "projects", navigate, True)
         self.sample = action("Try sample project", "trySampleProject", None, try_sample)
         actions.addWidget(self.projects)
         actions.addWidget(self.sample)
         actions.addStretch()
         header.addWidget(self.start_actions)
-        self.content.addWidget(hero)
+        self.content.addLayout(header)
 
         self.run_sections = QFrame()
         main = QHBoxLayout(self.run_sections)
@@ -68,26 +66,19 @@ class OverviewPage(Page):
         metrics = QHBoxLayout()
         metrics.setSpacing(8)
         self.metrics = []
-        for caption, tone in (
-            ("Input rows", "neutral"),
-            ("Accepted", "accepted"),
-            ("Excluded", "excluded"),
-        ):
-            tile = QFrame()
-            tile.setObjectName("overviewMetricTile")
-            tile.setProperty("tone", tone)
-            metric = QVBoxLayout(tile)
-            metric.setContentsMargins(10, 8, 10, 8)
-            metric.setSpacing(0)
+        for caption in ("Input rows", "Accepted", "Excluded"):
+            metric = QVBoxLayout()
+            metric.setSpacing(4)
             value = label("", "overviewMetric")
+            value.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
             metric.addWidget(label(caption, "cardText"))
             metric.addWidget(value)
-            metrics.addWidget(tile, 1)
+            metrics.addLayout(metric, 1)
             self.metrics.append(value)
         result_body.addLayout(metrics)
         self.balance = QProgressBar()
         self.balance.setObjectName("overviewRowBalance")
-        self.balance.setFixedHeight(10)
+        self.balance.setFixedHeight(8)
         self.balance.setTextVisible(False)
         result_body.addWidget(self.balance)
         latest.addWidget(self.results)
@@ -109,8 +100,8 @@ class OverviewPage(Page):
             entry = QFrame()
             entry.setObjectName("activityEntry")
             body = QVBoxLayout(entry)
-            body.setContentsMargins(10, 7, 10, 7)
-            body.setSpacing(2)
+            body.setContentsMargins(8, 8, 8, 8)
+            body.setSpacing(4)
             title = label("", "cardHeading", True)
             detail = label("", "cardText", True)
             body.addWidget(title)
@@ -136,9 +127,9 @@ class OverviewPage(Page):
             assets_row.setStretch(assets_row.count() - 1, 1)
             row = QHBoxLayout()
             row.setSpacing(12)
-            row.addWidget(icon_tile(target, 40))
+            row.addWidget(icon_tile(target, 36), alignment=Qt.AlignmentFlag.AlignTop)
             captions = QVBoxLayout()
-            captions.setSpacing(2)
+            captions.setSpacing(4)
             captions.addWidget(label(name, "cardHeading"))
             title = label("", "cardHeading", True)
             detail = label("", "cardText", True)
@@ -180,12 +171,12 @@ class OverviewPage(Page):
             except Exception as exc:  # noqa: BLE001 - project data display boundary
                 error = error or str(exc)
 
-        self.title.setText(project.name if project else "Welcome to DataFlow")
-        self.subtitle.setText(
-            project.description or "Review pipeline results and pick up where you left off."
-            if project
-            else "Open a project or try the sample to see how DataFlow cleans and validates data."
+        self.title.setText(project.name if project else "Clean and validate data")
+        description = (
+            project.description if project else "Open a project or run the sample sales pipeline"
         )
+        self.subtitle.setText(description)
+        self.subtitle.setVisible(bool(description))
         self.subtitle.setToolTip(str(project.workspace) if project else "")
         self.start_actions.setVisible(project is None)
         self.run_sections.setVisible(project is not None)
@@ -205,12 +196,12 @@ class OverviewPage(Page):
             if run.input_count:
                 self.balance.setRange(0, 1000)
                 self.balance.setValue(round(run.accepted * 1000 / run.input_count))
-                self.balance.setAccessibleName(
-                    f"{run.accepted:,} accepted rows, {run.excluded:,} excluded rows"
-                )
+                balance_label = f"{run.accepted:,} accepted rows · {run.excluded:,} excluded rows"
+                self.balance.setAccessibleName(balance_label)
+                self.balance.setToolTip(balance_label)
         else:
             self.run_title.setText("No completed runs")
-            self.run_detail.setText(error or "Run a saved pipeline to see its results.")
+            self.run_detail.setText(error or "Run a saved pipeline to see its results")
 
         source, version = self.source, self.version
         entries = []
@@ -241,14 +232,14 @@ class OverviewPage(Page):
         detail.setText(
             f"{len(source.columns):,} columns"
             if source
-            else "Preview a data file and save it to your project."
+            else "Preview and save a source file"
         )
         button.setText("Open data profile" if source else "Import data")
         pipeline_title.setText(version.name if version else "No saved pipeline")
         pipeline_detail.setText(
             f"Saved version {version.version_no}"
             if version
-            else "Build reusable rules to clean, validate, and transform your data."
+            else "Save a set of cleaning and validation rules"
         )
         pipeline_button.setText("Open pipeline" if version else "View pipelines")
 
