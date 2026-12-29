@@ -193,6 +193,55 @@ def trace_run(project, run_id, row_number):
     )
 
 
+def find_run_rows(project, run_id, query, value=None, *, column=None, limit=1000):
+    """Find matching source row numbers in clean results and review records."""
+    from dataflow.storage.analytics import AnalyticsStore, _table
+    from dataflow.storage.metadata import ProjectError
+
+    if isinstance(query, tuple) and len(query) == 2 and value is None and column is None:
+        search_col, search_val = query
+    elif value is not None:
+        search_col, search_val = query, value
+    elif column is not None:
+        search_col, search_val = column, query
+    else:
+        search_col, search_val = None, query
+
+    target = "" if search_val is None else str(search_val)
+    store = AnalyticsStore(project)
+    run = store.get(run_id)
+    if run.status != "completed":
+        raise ProjectError("Select a completed run.")
+    if search_col is not None:
+        if search_col not in run.columns:
+            raise ProjectError("Select a column from the completed run.")
+        index = run.columns.index(search_col)
+        sql = f"SELECT source_row FROM {_table(run_id)} WHERE CAST(c{index} AS VARCHAR)=? ORDER BY source_row"
+        params = [target]
+    else:
+        if not run.columns:
+            return []
+        predicate = " OR ".join(f"CAST(c{i} AS VARCHAR)=?" for i in range(len(run.columns)))
+        sql = f"SELECT source_row FROM {_table(run_id)} WHERE {predicate} ORDER BY source_row"
+        params = [target] * len(run.columns)
+
+    if limit is not None:
+        sql += " LIMIT ?"
+        params.append(limit)
+    with store.connect() as db:
+        rows = db.execute(sql, params).fetchall()
+    matches = {r[0] for r in rows}
+    for review in store.review(run_id):
+        original = json.loads(review[7])
+        if search_col is not None:
+            if str(original.get(search_col, "")) == target:
+                matches.add(review[0])
+        elif any(str(v) == target for v in original.values()):
+            matches.add(review[0])
+    ordered = sorted(matches)
+    return ordered[:limit] if limit is not None else ordered
+
+
 def trace_export(project, trace, destination, *, overwrite=False):
     from dataflow.engine.sql_workspace import QueryResult
     from dataflow.reports.exporters import export_query

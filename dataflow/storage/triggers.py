@@ -2,20 +2,60 @@
 
 import fnmatch
 import json
-import shutil
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4
 
 from dataflow.engine.dataset import load_dataset
 from dataflow.engine.readers import ReaderError, ReadOptions, fingerprint
-from dataflow.storage.lineage import _exists
-from dataflow.storage.metadata import ProjectError, _connect
+from dataflow.storage.db_utils import sqlite_table_exists
+from dataflow.storage.metadata import ProjectError, _connect, ensure_project_migrations
 from dataflow.storage.pipelines import PipelineStore
+from dataflow.storage.recovery import execution_lease
 from dataflow.storage.schedules import utc_text
 from dataflow.storage.sources import SourceStore, stored_source_path
 from dataflow.storage.workflows import WorkflowStore
+
+_MANAGED_FOLDERS = (
+    "trigger-inputs",
+    "workflows",
+    "scheduled-reports",
+    "revisions",
+    "database",
+    "joins",
+    "restored",
+    "imports",
+)
+
+
+def _is_managed_workspace_path(project, path):
+    resolved = path.resolve()
+    ws = project.workspace.resolve()
+    if resolved == ws:
+        return True
+    db_path = project.database_path.resolve()
+    if resolved in (
+        db_path,
+        Path(str(db_path) + "-wal"),
+        Path(str(db_path) + "-shm"),
+        Path(str(db_path) + "-journal"),
+    ):
+        return True
+    duck_path = (project.workspace / "analytics.duckdb").resolve()
+    if resolved in (
+        duck_path,
+        Path(str(duck_path) + ".wal"),
+        Path(str(duck_path) + ".tmp"),
+    ):
+        return True
+    if resolved == (project.workspace / ".execution.lock").resolve():
+        return True
+    return any(
+        resolved.is_relative_to((project.workspace / folder).resolve())
+        for folder in _MANAGED_FOLDERS
+    )
 
 
 @dataclass(frozen=True)
@@ -72,15 +112,20 @@ class TriggerStore:
             status TEXT NOT NULL, next_at TEXT NOT NULL, attempts INTEGER NOT NULL,
             created_at TEXT NOT NULL, detail TEXT,
             UNIQUE(trigger_id,path,fingerprint))""")
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_trigger_events_status_next "
+            "ON trigger_events(status, next_at)"
+        )
         db.execute("""CREATE TABLE IF NOT EXISTS trigger_attempts (
             attempt_id TEXT PRIMARY KEY, event_id TEXT NOT NULL REFERENCES trigger_events(event_id),
             number INTEGER NOT NULL, started_at TEXT NOT NULL, status TEXT NOT NULL,
             run_id TEXT, detail TEXT, finished_at TEXT, UNIQUE(event_id,number))""")
+        ensure_project_migrations(db)
 
     def list(self):
         with _connect(self.project.database_path, mode="ro") as db:
             self.sources._verify(db)
-            if not _exists(db, "file_triggers"):
+            if not sqlite_table_exists(db, "file_triggers"):
                 return []
             return [
                 FileTrigger(**json.loads(r[0]))
@@ -100,18 +145,14 @@ class TriggerStore:
             raise ProjectError("Choose a source slot from the selected version.")
         if not trigger.path.strip():
             raise ProjectError("Enter an incoming file or folder path.")
-        path = Path(trigger.path).expanduser().resolve()
-        if path == self.project.database_path.resolve() or any(
-            path.is_relative_to((self.project.workspace / folder).resolve())
-            for folder in (
-                "trigger-inputs",
-                "workflows",
-                "scheduled-reports",
-                "revisions",
-                "database",
-                "joins",
+        raw_path = Path(trigger.path).expanduser()
+        probe = raw_path if raw_path.is_absolute() else (self.project.workspace / raw_path)
+        if raw_path.is_symlink() or probe.is_symlink():
+            raise ProjectError(
+                "Choose an incoming location outside DataFlow-managed result folders."
             )
-        ):
+        path = probe.resolve()
+        if _is_managed_workspace_path(self.project, path):
             raise ProjectError(
                 "Choose an incoming location outside DataFlow-managed result folders."
             )
@@ -174,12 +215,14 @@ class TriggerStore:
             if not trigger.enabled:
                 continue
             root = self.project.workspace / trigger.path
+            if root.is_symlink() or _is_managed_workspace_path(self.project, root):
+                continue
             try:
                 paths = (
                     sorted(
                         p
                         for p in root.iterdir()
-                        if p.is_file() and fnmatch.fnmatch(p.name, trigger.pattern)
+                        if not p.is_symlink() and p.is_file() and fnmatch.fnmatch(p.name, trigger.pattern)
                     )
                     if trigger.folder
                     else [root]
@@ -188,17 +231,10 @@ class TriggerStore:
                 continue
             for path in paths:
                 if (
-                    path.suffix.lower() != trigger.suffix
-                    or path.is_symlink()
+                    path.is_symlink()
+                    or path.suffix.lower() != trigger.suffix
                     or path.name.startswith(("~$", "."))
-                ):
-                    continue
-                # A watched folder must not ingest DataFlow-generated snapshots/exports.
-                if (
-                    path.resolve() == self.project.database_path.resolve()
-                    or path.resolve().is_relative_to(
-                        (self.project.workspace / "trigger-inputs").resolve()
-                    )
+                    or _is_managed_workspace_path(self.project, path)
                 ):
                     continue
                 try:
@@ -240,18 +276,20 @@ class TriggerStore:
                         continue
                 event_id = uuid4().hex
                 folder = self.project.workspace / "trigger-inputs"
-                if folder.resolve().parent != self.project.workspace.resolve():
+                if folder.is_symlink() or folder.resolve().parent != self.project.workspace.resolve():
                     raise ProjectError("Automation snapshot directory is outside the project.")
                 folder.mkdir(exist_ok=True)
                 snapshot = folder / f"in-{event_id[:20]}{trigger.suffix}"
                 created = False
                 try:
+                    copy_digest = sha256()
                     with path.open("rb") as incoming, snapshot.open("xb") as outgoing:
                         created = True
-                        shutil.copyfileobj(incoming, outgoing, length=1024 * 1024)
+                        while chunk := incoming.read(1024 * 1024):
+                            outgoing.write(chunk)
+                            copy_digest.update(chunk)
                     if (
-                        fingerprint(snapshot) != digest
-                        or fingerprint(path) != digest
+                        copy_digest.hexdigest() != digest
                         or self.signature(path) != (size, modified)
                     ):
                         snapshot.unlink(missing_ok=True)
@@ -262,7 +300,7 @@ class TriggerStore:
                         snapshot.unlink(missing_ok=True)
                     continue
                 try:
-                    data = load_dataset(snapshot, options, expected_fingerprint=digest)
+                    data = load_dataset(snapshot, options, expected_fingerprint=None)
                 except (ReaderError, ValueError) as exc:
                     snapshot.unlink(missing_ok=True)
                     with _connect(self.project.database_path) as db:
@@ -375,10 +413,25 @@ class TriggerStore:
             )
         return event_status
 
+    def update_report_detail(self, attempt_id, event_id, detail):
+        with execution_lease(self.project), _connect(self.project.database_path) as db:
+            self.sources._verify(db, write=True)
+            if not sqlite_table_exists(db, "trigger_events"):
+                return
+            db.execute("BEGIN IMMEDIATE")
+            db.execute(
+                "UPDATE trigger_attempts SET detail=? WHERE attempt_id=?",
+                (detail, attempt_id),
+            )
+            db.execute(
+                "UPDATE trigger_events SET detail=? WHERE event_id=?",
+                (detail, event_id),
+            )
+
     def history(self):
         with _connect(self.project.database_path, mode="ro") as db:
             self.sources._verify(db)
-            if not _exists(db, "trigger_events"):
+            if not sqlite_table_exists(db, "trigger_events"):
                 return []
             return [
                 dict(r)
@@ -390,7 +443,7 @@ class TriggerStore:
     def recover_interrupted(self, runs, workflow_runs):
         with _connect(self.project.database_path) as db:
             self.sources._verify(db, write=True)
-            if not _exists(db, "trigger_attempts"):
+            if not sqlite_table_exists(db, "trigger_attempts"):
                 return 0
             pending = db.execute("SELECT * FROM trigger_attempts WHERE status='running'").fetchall()
             for attempt in pending:

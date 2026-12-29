@@ -1,7 +1,7 @@
 """Combine verified CSV/XLSX records into a reusable source with row origins."""
 
-import csv
 import hashlib
+import io
 import json
 import os
 import re
@@ -10,9 +10,30 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from dataflow.engine.readers import ReaderError, ReadOptions, fingerprint, open_dataset
+from dataflow.shared import csv_safe, write_csv_rows
 from dataflow.storage.metadata import ProjectError, _connect, _now
 from dataflow.storage.recovery import execution_lease
 from dataflow.storage.sources import SourceStore, stored_source_path
+
+
+class _HashingRawWriter(io.RawIOBase):
+    def __init__(self, stream):
+        self._stream = stream
+        self._hash = hashlib.sha256()
+
+    def writable(self):
+        return True
+
+    def write(self, data):
+        chunk = bytes(data)
+        self._hash.update(chunk)
+        return self._stream.write(chunk)
+
+    def flush(self):
+        self._stream.flush()
+
+    def hexdigest(self):
+        return self._hash.hexdigest()
 
 
 class BulkCancelled(RuntimeError):
@@ -149,7 +170,9 @@ def publish_bulk(project, plan, name="Combined data", *, cancel=None):
     name = name.strip()
     if not name or len(name) > 80:
         raise ReaderError("Enter a combined source name of 1–80 characters.")
+    safe_columns = tuple(csv_safe(c) for c in plan.columns)
     manifest = _manifest(project, plan, name)
+    manifest["columns"] = list(safe_columns)
     payload = json.dumps(manifest, sort_keys=True, ensure_ascii=False)
     batch_id = hashlib.sha256(payload.encode("utf-8")).hexdigest()
     folder = project.workspace / "imports"
@@ -159,17 +182,11 @@ def publish_bulk(project, plan, name="Combined data", *, cancel=None):
     destination = folder / f"bulk-{slug}-{batch_id[:16]}.csv"
     store = SourceStore(project)
     with execution_lease(project):
-        _verify_files(plan, cancel)
-        folder.mkdir(exist_ok=True)
-        temp = None
-        created = False
-        try:
-            with _connect(project.database_path) as db:
-                store._verify(db, write=True)
-                db.execute("BEGIN IMMEDIATE")
-                db.execute("""CREATE TABLE IF NOT EXISTS import_batches (
-                    batch_id TEXT PRIMARY KEY, source_id TEXT NOT NULL REFERENCES sources(source_id),
-                    fingerprint TEXT NOT NULL, manifest_json TEXT NOT NULL, created_at TEXT NOT NULL)""")
+        with _connect(project.database_path, mode="ro") as db:
+            store._verify(db, write=True)
+            if db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='import_batches'"
+            ).fetchone():
                 existing = db.execute(
                     "SELECT source_id,fingerprint FROM import_batches WHERE batch_id=?", (batch_id,)
                 ).fetchone()
@@ -183,7 +200,7 @@ def publish_bulk(project, plan, name="Combined data", *, cancel=None):
                     if (
                         source.fingerprint != existing[1]
                         or source.options != ReadOptions()
-                        or source.columns != plan.columns
+                        or source.columns != safe_columns
                         or fingerprint(source.path) != existing[1]
                     ):
                         raise ProjectError(
@@ -191,44 +208,66 @@ def publish_bulk(project, plan, name="Combined data", *, cancel=None):
                         )
                     _check(cancel)
                     return source
-                fd, temp_name = tempfile.mkstemp(prefix=".bulk-", suffix=".csv", dir=folder)
-                temp = Path(temp_name)
-                with os.fdopen(fd, "w", encoding="utf-8-sig", newline="") as stream:
-                    writer = csv.writer(stream)
-                    writer.writerow(plan.columns)
-                    for file, target in zip(plan.files, plan.targets, strict=True):
-                        _check(cancel)
-                        with open_dataset(file.path, file.options) as (columns, rows):
-                            if columns != file.columns:
-                                raise ReaderError(
-                                    f"{file.path.name}: columns changed. Inspect again."
-                                )
-                            count = 0
-                            for count, row in enumerate(rows, 1):
-                                if count % 256 == 0:
-                                    _check(cancel)
-                                writer.writerow(_mapped(row, target, plan.columns))
-                        if count != file.count:
+        _verify_files(plan, cancel)
+        folder.mkdir(exist_ok=True)
+        temp = None
+        created = False
+        try:
+            fd, temp_name = tempfile.mkstemp(prefix=".bulk-", suffix=".csv", dir=folder)
+            temp = Path(temp_name)
+
+            def iter_mapped_rows():
+                for file, target in zip(plan.files, plan.targets, strict=True):
+                    _check(cancel)
+                    with open_dataset(file.path, file.options) as (columns, rows):
+                        if columns != file.columns:
                             raise ReaderError(
-                                f"{file.path.name}: row count changed. Inspect again."
+                                f"{file.path.name}: columns changed. Inspect again."
                             )
-                _verify_files(plan, cancel)
-                digest = fingerprint(temp)
-                if destination.is_symlink():
-                    raise ProjectError("A symbolic link conflicts with this batch result.")
-                if destination.exists():
-                    if fingerprint(destination) != digest:
-                        raise ProjectError("An existing batch file conflicts with this result.")
+                        count = 0
+                        for count, row in enumerate(rows, 1):
+                            if count % 256 == 0:
+                                _check(cancel)
+                            yield _mapped(row, target, plan.columns)
+                    if count != file.count:
+                        raise ReaderError(
+                            f"{file.path.name}: row count changed. Inspect again."
+                        )
+
+            with os.fdopen(fd, "wb") as raw_stream:
+                hasher = _HashingRawWriter(raw_stream)
+                with io.TextIOWrapper(hasher, encoding="utf-8-sig", newline="") as text_stream:
+                    write_csv_rows(text_stream, safe_columns, iter_mapped_rows())
+                    text_stream.flush()
+                digest = hasher.hexdigest()
+            _verify_files(plan, cancel)
+            if destination.is_symlink():
+                raise ProjectError("A symbolic link conflicts with this batch result.")
+            if destination.exists():
+                if fingerprint(destination) != digest:
+                    raise ProjectError("An existing batch file conflicts with this result.")
+            else:
+                if os.name == "nt":
+                    os.rename(temp, destination)
                 else:
-                    if os.name == "nt":
-                        os.rename(temp, destination)
-                    else:
-                        os.link(temp, destination)
-                    created = True
-                source = store._save(db, destination.resolve(), ReadOptions(), digest, plan.columns)
+                    os.link(temp, destination)
+                created = True
+            with _connect(project.database_path) as db:
+                store._verify(db, write=True)
+                db.execute("BEGIN IMMEDIATE")
+                db.execute("""CREATE TABLE IF NOT EXISTS import_batches (
+                    batch_id TEXT PRIMARY KEY, source_id TEXT NOT NULL REFERENCES sources(source_id),
+                    fingerprint TEXT NOT NULL, manifest_json TEXT NOT NULL, created_at TEXT NOT NULL)""")
+                source = store._save(db, destination.resolve(), ReadOptions(), digest, safe_columns)
                 for entry in manifest["inputs"]:
-                    for row in db.execute("SELECT source_id,path,read_options FROM sources WHERE fingerprint=?", (entry["fingerprint"],)):
-                        if row["path"] == entry["path"] and json.loads(row["read_options"]) == entry["options"]:
+                    for row in db.execute(
+                        "SELECT source_id,path,read_options FROM sources WHERE fingerprint=?",
+                        (entry["fingerprint"],),
+                    ):
+                        if (
+                            row["path"] == entry["path"]
+                            and json.loads(row["read_options"]) == entry["options"]
+                        ):
                             entry["input_source_id"] = row["source_id"]
                             break
                 payload = json.dumps(manifest, sort_keys=True, ensure_ascii=False)

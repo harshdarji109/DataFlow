@@ -5,7 +5,7 @@ from pathlib import Path
 from PySide6.QtWidgets import QComboBox, QFileDialog, QHBoxLayout, QVBoxLayout
 
 from dataflow.reports.exporters import export_run, validate_parquet_headers
-from dataflow.reports.quality_report import export_quality
+from dataflow.reports.quality_report import finalize_quality_report, prepare_quality_report
 from dataflow.storage.analytics import AnalyticsStore
 from dataflow.storage.dashboards import DashboardStore
 from dataflow.storage.metadata import ProjectError
@@ -161,24 +161,30 @@ class ReportsPage(DataPage):
 
         comparison, dashboard = self.comparison.currentData(), self.dashboard.currentData()
 
-        def write():
+        def work():
             store = AnalyticsStore(project)
-            return (
-                export_quality(
-                    store,
-                    run_id,
-                    target,
-                    overwrite=overwrite,
-                    comparison_run_id=comparison,
-                    dashboard=dashboard,
+            if kind == "quality":
+                return (
+                    "quality",
+                    prepare_quality_report(
+                        store,
+                        run_id,
+                        target,
+                        overwrite=overwrite,
+                        comparison_run_id=comparison,
+                        dashboard=dashboard,
+                    ),
                 )
-                if kind == "quality"
-                else export_run(store, run_id, target, kind=kind, overwrite=overwrite)
-            )
+            return ("run", export_run(store, run_id, target, kind=kind, overwrite=overwrite))
+
+        def ready(payload):
+            tag, data = payload
+            path = finalize_quality_report(data) if tag == "quality" else data
+            self.notice.setText(f"Export saved: {path}")
 
         self.run_task(
-            write,
-            lambda path: self.notice.setText(f"Export saved: {path}"),
+            work,
+            ready,
             "Exporting selected run…",
         )
 

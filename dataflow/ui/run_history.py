@@ -130,7 +130,15 @@ class RunHistoryPage(DataPage):
             self.project = project
             return
         self.project = project
+        self.generation += 1
         self.run_id = None
+        self.logs = []
+        self.runs = []
+        self.workflow_runs = []
+        self.pipeline_versions = []
+        self.progress.setRange(0, 1)
+        self.progress.setValue(0)
+        self.notice.clear()
         self.refresh_sources()
 
     def refresh_sources(self, selected=None):

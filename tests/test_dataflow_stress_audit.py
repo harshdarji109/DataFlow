@@ -265,3 +265,57 @@ def test_import_five_formats_and_full_pipeline(qtbot, tmp_path, monkeypatch):
         export_quality(store, run.run_id, tmp_path / "quality.pdf").read_bytes().startswith(b"%PDF")
     )
     assert all(fingerprint(path) == hashes[kind] for kind, path in files.items())
+
+
+def test_large_scale_streaming_export_and_csv_formula_injection(tmp_path):
+    """5,500-row streaming CSV/XLSX export (>4096 batch size) + CSV formula neutralization."""
+    source_path = tmp_path / "large_formula.csv"
+    payloads = [
+        "=1+1",
+        "+cmd|'/c calc'!A0",
+        "-cmd|'/c calc'!A0",
+        "@SUM(1,2)",
+        "\t=2+2",
+        "\r=3+3",
+    ]
+    negatives = ["-5.25", "-100", "-1e-5"]
+    with source_path.open("w", encoding="utf-8", newline="") as stream:
+        writer = csv.writer(stream)
+        writer.writerow(["Order ID", "Note", "Amount"])
+        for idx in range(1, 5501):
+            note = payloads[idx - 1] if idx <= len(payloads) else f"row-{idx}"
+            amount = negatives[idx - 1] if idx <= len(negatives) else str(Decimal(idx) / Decimal(4))
+            writer.writerow([f"{idx:05d}", note, amount])
+
+    catalog = ProjectStore(tmp_path / "catalog.sqlite")
+    project = catalog.create_project("Large scale", "", tmp_path / "projects")
+    source = SourceStore(project).save(
+        source_path, ReadOptions(), fingerprint(source_path), ("Order ID", "Note", "Amount")
+    )
+    version = PipelineStore(project).save(
+        "Streaming export check",
+        source.source_id,
+        [Step("noop_trim", "transformation", {"mode": "text", "columns": ["Order ID"], "operation": "trim"})],
+    )
+    run = execute(project, version.version_id)
+    assert (run.status, run.accepted, run.excluded) == ("completed", 5500, 0), run.error
+
+    store = AnalyticsStore(project)
+    csv_out = export_run(store, run.run_id, tmp_path / "export_5500.csv")
+    xlsx_out = export_run(store, run.run_id, tmp_path / "export_5500.xlsx")
+
+    with csv_out.open(encoding="utf-8-sig", newline="") as stream:
+        exported_rows = list(csv.reader(stream))
+    assert exported_rows[0] == ["Order ID", "Note", "Amount"]
+    assert len(exported_rows) == 5501
+    for i, raw_payload in enumerate(payloads, 1):
+        assert exported_rows[i][1] == "'" + raw_payload
+    for i, literal in enumerate(negatives, 1):
+        assert exported_rows[i][2] == literal
+
+    xlsx_data = load_dataset(xlsx_out, ReadOptions(sheet="DataFlow"))
+    assert len(xlsx_data.rows) == 5500
+    assert xlsx_data.rows[0].values[1] == "=1+1"
+    assert xlsx_data.rows[0].values[2] == "-5.25"
+    assert xlsx_data.rows[-1].values[0] == "05500"
+

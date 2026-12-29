@@ -41,6 +41,6 @@
 - Cancellation takes effect at cooperative checks, not necessarily mid-operation.
   A process killed unexpectedly may leave an unfinished run marked running; earlier
   completed runs remain intact. Automatic recovery is not yet implemented.
-- Native Windows Python 3.13 verification must be completed by launching the
+- Native Windows Python 3.12–3.14 (64-bit) verification must be completed by launching the
   supplied verification and run scripts on the laptop. Automated tests in the
   execution session used the available Python 3.12.16 runtime and Qt offscreen.

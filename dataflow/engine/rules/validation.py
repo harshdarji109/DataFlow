@@ -1,8 +1,9 @@
 """Phase 10: required fields, types, ranges, date formats, patterns and allowed values."""
 
 import re
-from datetime import datetime
+from datetime import date, datetime
 from decimal import localcontext
+from re import _parser as _re_parser
 
 from dataflow.engine.profiling import DATE_FORMATS, TYPES, valid_type
 from dataflow.engine.rules.common import (
@@ -15,6 +16,33 @@ from dataflow.engine.rules.common import (
     missing,
     number,
 )
+
+_MAX_PATTERN_LENGTH = 500
+_MAX_REGEX_CELL_LENGTH = 10_000
+_REPEAT_OPS = tuple(
+    op
+    for name in ("MAX_REPEAT", "MIN_REPEAT", "POSSESSIVE_REPEAT")
+    if (op := getattr(_re_parser, name, None)) is not None
+)
+
+
+def _check_redos_ast(subpattern, *, in_repeat=False):
+    for op, av in subpattern:
+        if op in _REPEAT_OPS:
+            _low, high, inner = av
+            if in_repeat:
+                raise RuleError("Regular expression contains nested quantifiers.")
+            is_multi = high == _re_parser.MAXREPEAT or high > 1
+            _check_redos_ast(inner, in_repeat=in_repeat or is_multi)
+        elif op == _re_parser.SUBPATTERN:
+            _check_redos_ast(av[-1], in_repeat=in_repeat)
+        elif op == _re_parser.BRANCH:
+            if in_repeat:
+                raise RuleError("Regular expression contains an ambiguous repeated branch.")
+            for branch in av[1]:
+                _check_redos_ast(branch, in_repeat=False)
+        elif op in (_re_parser.ASSERT, _re_parser.ASSERT_NOT):
+            _check_redos_ast(av[1], in_repeat=in_repeat)
 
 
 def apply(dataset, params, step_id="validation"):
@@ -40,10 +68,17 @@ def apply(dataset, params, step_id="validation"):
         if low is not None and high is not None and low > high:
             raise RuleError("Minimum cannot exceed maximum.")
     elif check == "regex":
-        if not isinstance(params.get("pattern"), str) or not params["pattern"]:
+        raw_pattern = params.get("pattern")
+        if not isinstance(raw_pattern, str) or not raw_pattern:
             raise RuleError("Enter a regular expression pattern.")
+        if len(raw_pattern) > _MAX_PATTERN_LENGTH:
+            raise RuleError(
+                f"Regular expression pattern must not exceed {_MAX_PATTERN_LENGTH} characters."
+            )
         try:
-            pattern = re.compile(params["pattern"])
+            parsed = _re_parser.parse(raw_pattern)
+            _check_redos_ast(parsed)
+            pattern = re.compile(raw_pattern)
         except re.error as exc:
             raise RuleError(f"Invalid regular expression: {exc}") from exc
     elif check == "allowed":
@@ -80,7 +115,12 @@ def apply(dataset, params, step_id="validation"):
                 if comparison_type == "Number":
                     a, b = map(number, operands)
                 elif comparison_type == "Date":
-                    a, b = (datetime.strptime(str(v), date_format).date() for v in operands)
+                    a, b = (
+                        v
+                        if isinstance(v, date) and not isinstance(v, datetime)
+                        else datetime.strptime(str(v).strip(), date_format).date()
+                        for v in operands
+                    )
                 else:
                     a, b = map(str, operands)
                 valid = {"eq": a == b, "lt": a < b, "lte": a <= b, "gt": a > b, "gte": a >= b}[comparison]
@@ -92,8 +132,11 @@ def apply(dataset, params, step_id="validation"):
         if missing(value):
             return "Required value is missing." if check == "required" or required else None
         text = str(value)
-        if check in ("type", "date") and not valid_type(text, kind, date_format):
-            return f"Expected {kind.lower()} value" + (f" using format {date_format}." if date_format else ".")
+        if check in ("type", "date"):
+            if kind == "Date" and isinstance(value, date) and not isinstance(value, datetime):
+                return None
+            if not valid_type(text, kind, date_format):
+                return f"Expected {kind.lower()} value" + (f" using format {date_format}." if date_format else ".")
         if check == "range":
             try:
                 numeric = number(value)
@@ -103,8 +146,11 @@ def apply(dataset, params, step_id="validation"):
                 return f"Value is below minimum {low}."
             if high is not None and numeric > high:
                 return f"Value exceeds maximum {high}."
-        if check == "regex" and not pattern.fullmatch(text):
-            return "Value does not match the required pattern."
+        if check == "regex":
+            if len(text) > _MAX_REGEX_CELL_LENGTH:
+                return f"Value exceeds maximum length ({_MAX_REGEX_CELL_LENGTH:,} characters) for pattern validation."
+            if not pattern.fullmatch(text):
+                return "Value does not match the required pattern."
         if check == "allowed" and text not in allowed:
             return "Value is not in the allowed list."
         return None

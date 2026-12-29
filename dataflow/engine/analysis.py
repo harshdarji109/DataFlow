@@ -1,23 +1,14 @@
 """Deterministic configurable group summaries over completed DuckDB snapshots."""
 
 from collections import defaultdict
-from decimal import Decimal, InvalidOperation, localcontext
+from decimal import localcontext
 
+from dataflow.engine.numbers import parse_bounded_decimal
 from dataflow.storage.metadata import ProjectError
 
 
 def parse_numeric(value):
-    try:
-        result = Decimal(str(value).strip())
-        if (
-            not result.is_finite()
-            or abs(result.adjusted()) > 308
-            or len(result.as_tuple().digits) > 38
-        ):
-            return None
-        return result
-    except (InvalidOperation, ValueError):
-        return None
+    return parse_bounded_decimal(value)
 
 
 def summarize(

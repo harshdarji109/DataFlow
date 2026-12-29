@@ -3,7 +3,8 @@
 import hashlib
 import json
 
-from dataflow.storage.metadata import _connect, _now
+from dataflow.storage.db_utils import sqlite_table_exists
+from dataflow.storage.metadata import _connect, _now, ensure_project_migrations
 
 
 def revision_id(source):
@@ -22,6 +23,7 @@ def record_revision(db, source, inferred=None):
         revision_id TEXT PRIMARY KEY, source_id TEXT NOT NULL, fingerprint TEXT NOT NULL,
         options_json TEXT NOT NULL, columns_json TEXT NOT NULL, expected_json TEXT NOT NULL,
         inferred_json TEXT, captured_at TEXT NOT NULL)""")
+    ensure_project_migrations(db)
     db.execute(
         """INSERT INTO schema_revisions VALUES (?,?,?,?,?,?,?,?)
         ON CONFLICT(revision_id) DO UPDATE SET expected_json=excluded.expected_json,
@@ -49,7 +51,7 @@ def capture_profile(project, source, report):
 
 def inferred_schema(project, source):
     with _connect(project.database_path, mode="ro") as db:
-        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='schema_revisions'").fetchone():
+        if not sqlite_table_exists(db, "schema_revisions"):
             return {}
         row = db.execute(
             "SELECT inferred_json FROM schema_revisions WHERE revision_id=?", (revision_id(source),)

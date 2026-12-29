@@ -4,7 +4,8 @@ import json
 from dataclasses import dataclass
 from uuid import uuid4
 
-from dataflow.storage.metadata import ProjectError, _connect, _now
+from dataflow.storage.db_utils import sqlite_table_exists
+from dataflow.storage.metadata import ProjectError, _connect, _now, ensure_project_migrations
 from dataflow.storage.sources import SourceStore
 
 
@@ -26,7 +27,7 @@ class QueryStore:
     def list(self):
         with _connect(self.project.database_path, mode="ro") as db:
             SourceStore(self.project)._verify(db)
-            if not db.execute("SELECT 1 FROM sqlite_master WHERE name='sql_queries'").fetchone():
+            if not sqlite_table_exists(db, "sql_queries"):
                 return []
             rows = db.execute(
                 "SELECT * FROM sql_queries WHERE name IS NOT NULL ORDER BY created_at DESC, rowid DESC"
@@ -56,6 +57,7 @@ class QueryStore:
                 query_id TEXT PRIMARY KEY, name TEXT UNIQUE, sql TEXT NOT NULL,
                 selection_json TEXT NOT NULL, created_at TEXT NOT NULL,
                 status TEXT NOT NULL, error TEXT)""")
+            ensure_project_migrations(db)
             db.execute(
                 """INSERT INTO sql_queries VALUES (?,?,?,?,?,?,?)
                 ON CONFLICT(name) DO UPDATE SET sql=excluded.sql, selection_json=excluded.selection_json,

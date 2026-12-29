@@ -179,9 +179,11 @@ def evaluate(
                     )
                     if profile is None:
                         raise ValueError(f"{node.name}: destination connection is missing.")
-                    if params.get("connection_revision") and params[
-                        "connection_revision"
-                    ] != asdict(profile):
+                    revision = params.get("connection_revision")
+                    if revision and {"sslmode": "prefer", **revision} != {
+                        "sslmode": "prefer",
+                        **asdict(profile),
+                    }:
                         raise ValueError(
                             f"{node.name}: connection profile changed. Review and save a new version."
                         )

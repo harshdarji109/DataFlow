@@ -19,7 +19,7 @@ def execute(project, version_id, *, is_cancelled=None, on_step=None, on_started=
 
 
 def execute_locked(project, version_id, *, is_cancelled=None, on_step=None, on_started=None,
-                   on_publishing=None, source_override=None):
+                   on_publishing=None, source_override=None, on_error=None):
     version = next(
         (v for v in PipelineStore(project).list_versions() if v.version_id == version_id), None
     )
@@ -50,7 +50,11 @@ def execute_locked(project, version_id, *, is_cancelled=None, on_step=None, on_s
             on_publishing()
         store.complete(run_id, result, is_cancelled=is_cancelled)
     except PipelineCancelled as exc:
+        if callable(on_error):
+            on_error(exc)
         store.fail(run_id, "cancelled", str(exc), logs)
     except Exception as exc:  # noqa: BLE001 - record unsuccessful executions at service boundary
+        if callable(on_error):
+            on_error(exc)
         store.fail(run_id, "failed", str(exc), logs)
     return store.get(run_id)

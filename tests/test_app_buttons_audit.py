@@ -2,8 +2,10 @@
 
 import csv
 import sqlite3
+import time
 from collections import deque
 from contextlib import closing
+from threading import Event
 
 import pytest
 from PySide6.QtCore import QDateTime, QPointF, QTimer
@@ -77,17 +79,32 @@ def button(parent, name):
     found.click()
 
 
-def schedule_modal(delay, callback):
-    def guarded():
+def schedule_modal(callback, *, timeout_ms=5000):
+    timer = QTimer(QApplication.instance())
+    timer.setInterval(5)
+    deadline = time.monotonic() + (timeout_ms / 1000.0)
+
+    def poll():
+        dialog = QApplication.activeModalWidget()
+        if dialog is None or not dialog.isVisible():
+            if time.monotonic() >= deadline:
+                timer.stop()
+                timer.deleteLater()
+                raise TimeoutError("Timed out waiting for modal dialog.")
+            return
+        timer.stop()
+        timer.deleteLater()
         try:
             callback()
         except BaseException:
-            dialog = QApplication.activeModalWidget()
-            if dialog:
-                dialog.reject()
+            active = QApplication.activeModalWidget()
+            if active is not None:
+                active.reject()
             raise
 
-    QTimer.singleShot(delay, guarded)
+    timer.timeout.connect(poll)
+    timer.start()
+    return timer
 
 
 def modal_rule(kind="Text standardization", selected=("Name",), operation="trim"):
@@ -107,7 +124,7 @@ def modal_rule(kind="Text standardization", selected=("Name",), operation="trim"
         dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Ok).click()
         assert dialog.result_step is not None, dialog.notice.text()
 
-    schedule_modal(20, fill)
+    schedule_modal(fill)
 
 
 def test_pipeline_editor_and_graph_buttons(workspace, qtbot):
@@ -147,7 +164,7 @@ def test_pipeline_editor_and_graph_buttons(workspace, qtbot):
         button(editor, "graphFit")
         editor.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Ok).click()
 
-    schedule_modal(30, check_graph)
+    schedule_modal(check_graph)
     page.graph_button.click()
     assert page.graph_mode
     page.linear_button.click()
@@ -412,10 +429,10 @@ def test_run_cancel_and_overview_actions(workspace, qtbot, monkeypatch, tmp_path
     from dataflow.ui import run_history
 
     original = run_history.execute
+    entered = Event()
 
     def wait_for_cancel(*args, **kwargs):
-        import time
-
+        entered.set()
         deadline = time.monotonic() + 10
         while not kwargs["is_cancelled"]() and time.monotonic() < deadline:
             time.sleep(0.005)
@@ -426,6 +443,7 @@ def test_run_cancel_and_overview_actions(workspace, qtbot, monkeypatch, tmp_path
     history = window._pages["history"]
     history.versions.setCurrentIndex(history.versions.findData(version.version_id))
     history.start.click()
+    qtbot.waitUntil(entered.is_set, timeout=5000)
     history.cancel.click()
     wait(qtbot, history)
     assert AnalyticsStore(project).list_runs()[0].status == "cancelled"
@@ -451,7 +469,7 @@ def test_run_cancel_and_overview_actions(workspace, qtbot, monkeypatch, tmp_path
         dialog = QApplication.activeModalWidget()
         dialog.accept()
 
-    schedule_modal(30, close_review)
+    schedule_modal(close_review)
     overview.review.click()
     qtbot.waitUntil(lambda: QApplication.activeModalWidget() is None, timeout=5000)
     window.project_label.click()
@@ -507,7 +525,7 @@ def test_import_bulk_and_navigation_buttons(workspace, qtbot, tmp_path, monkeypa
         modal = QApplication.activeModalWidget()
         button(modal, "closeBulkOrigins")
 
-    schedule_modal(30, origins)
+    schedule_modal(origins)
     page.origins_button.click()
     page.bulk_button.click()
     page.bulk_dialog.close_button.click()
@@ -523,7 +541,7 @@ def test_import_bulk_and_navigation_buttons(workspace, qtbot, tmp_path, monkeypa
         def cancel_suggestions():
             button(QApplication.activeModalWidget(), "cancelQualitySuggestions")
 
-        schedule_modal(30, cancel_suggestions)
+        schedule_modal(cancel_suggestions)
         profile.assistant.click()
         assert window.current_page == "profile"
 
@@ -613,7 +631,7 @@ def test_datatime_lineage_and_review_buttons(workspace, qtbot, tmp_path, monkeyp
         assert dialog.table.rowCount() == 0
         button(dialog, "closeRunReview")
 
-    schedule_modal(30, review)
+    schedule_modal(review)
     overview.review.click()
     qtbot.waitUntil(lambda: QApplication.activeModalWidget() is None, timeout=5000)
 
@@ -670,7 +688,7 @@ def test_project_dialog_and_empty_links(workspace, qtbot, tmp_path, monkeypatch)
         assert dialog.folder_input.text() == str(folder)
         button(dialog, "cancelProjectButton")
 
-    schedule_modal(30, cancel_project)
+    schedule_modal(cancel_project)
     button(page, "newProjectButton")
     assert len(window.store.list_projects()) == 1
 
@@ -680,7 +698,7 @@ def test_project_dialog_and_empty_links(workspace, qtbot, tmp_path, monkeypatch)
         button(dialog, "browseFolderButton")
         button(dialog, "saveProjectButton")
 
-    schedule_modal(30, make_project)
+    schedule_modal(make_project)
     button(page, "newProjectButton")
     assert len(window.store.list_projects()) == 2
     new = window.store.active_project()
@@ -691,7 +709,7 @@ def test_project_dialog_and_empty_links(workspace, qtbot, tmp_path, monkeypatch)
         dialog.name_input.setText("Edited audit")
         button(dialog, "saveProjectButton")
 
-    schedule_modal(30, edit_project)
+    schedule_modal(edit_project)
     page.edit_button.click()
     assert window.store.active_project().name == "Edited audit"
     monkeypatch.setattr(
@@ -841,7 +859,7 @@ def test_quality_suggestions_cancel_and_attendance_template(
     profile.scan.click()
     wait(qtbot, profile)
     assert profile.assistant.isEnabled()
-    schedule_modal(30, lambda: button(QApplication.activeModalWidget(), "cancelQualitySuggestions"))
+    schedule_modal(lambda: button(QApplication.activeModalWidget(), "cancelQualitySuggestions"))
     profile.assistant.click()
     assert window.current_page == "profile"
     path = tmp_path / "attendance.xlsx"

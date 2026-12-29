@@ -1,1 +1,1 @@
-"""Local persistence, to be implemented in later phases."""
+"""Local persistence for DataFlow 0.32.0."""

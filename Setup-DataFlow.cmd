@@ -2,7 +2,7 @@
 setlocal
 cd /d "%~dp0"
 echo DataFlow - Phase 1 setup
-echo This checks Python 3.13, installs missing dependencies and runs the tests.
+echo This checks Python 3.12-3.14 (64-bit), installs missing dependencies and runs the tests.
 echo.
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File "%~dp0setup.ps1" -InstallPythonIfMissing
 if errorlevel 1 (

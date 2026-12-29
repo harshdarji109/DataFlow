@@ -6,11 +6,21 @@ from pathlib import Path
 from uuid import uuid4
 
 from dataflow.engine.readers import ReadOptions
-from dataflow.storage.metadata import PROJECT_APP_ID, ProjectError, _check_identity, _connect, _now
+from dataflow.storage.db_utils import sqlite_table_exists
+from dataflow.storage.metadata import (
+    PROJECT_APP_ID,
+    ProjectError,
+    _check_identity,
+    _connect,
+    _now,
+    ensure_project_migrations,
+)
 
 
 def stored_source_path(workspace, path):
-    return str(path.relative_to(workspace) if path.is_relative_to(workspace) else path)
+    workspace = Path(workspace)
+    path = Path(path)
+    return path.relative_to(workspace).as_posix() if path.is_relative_to(workspace) else str(path)
 
 
 @dataclass(frozen=True)
@@ -53,9 +63,7 @@ class SourceStore:
     def list_sources(self):
         with _connect(self.project.database_path, mode="ro") as db:
             self._verify(db)
-            if not db.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='sources'"
-            ).fetchone():
+            if not sqlite_table_exists(db, "sources"):
                 return []
             rows = db.execute(
                 "SELECT * FROM sources WHERE project_id=? ORDER BY updated_at DESC, source_id",
@@ -79,6 +87,8 @@ class SourceStore:
                 fingerprint TEXT NOT NULL, columns_json TEXT NOT NULL,
                 overrides_json TEXT NOT NULL, updated_at TEXT NOT NULL
             )""")
+        db.execute("CREATE INDEX IF NOT EXISTS idx_sources_project_id ON sources(project_id)")
+        ensure_project_migrations(db)
         existing = (
             db.execute(
                 "SELECT * FROM sources WHERE source_id=? AND project_id=?",

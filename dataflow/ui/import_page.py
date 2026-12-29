@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -45,6 +46,7 @@ class ImportPage(DataPage):
         self.digest = None
         self.preview_key = None
         self.source_id = None
+        self.has_origins = False
         self.loading = False
         self.bulk_dialog = None
         self.back = action("Go to projects", "back_import", "projects", navigate)
@@ -160,6 +162,7 @@ class ImportPage(DataPage):
         if not manifest:
             return
         dialog = QDialog(self)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         dialog.setWindowTitle("Batch row origins")
         dialog.resize(760, 410)
         layout = QVBoxLayout(dialog)
@@ -173,6 +176,14 @@ class ImportPage(DataPage):
         layout.addWidget(make_button("Close", "closeBulkOrigins", dialog.accept))
         dialog.exec()
 
+    def _refresh_origins_flag(self):
+        try:
+            self.has_origins = bool(
+                self.project and self.source_id and bulk_manifest(self.project, self.source_id)
+            )
+        except (ValueError, *OPERATION_ERRORS):
+            self.has_origins = False
+
     def set_project(self, project):
         if self.project and project and self.project.project_id == project.project_id:
             self.project = project
@@ -180,6 +191,7 @@ class ImportPage(DataPage):
         self.generation += 1
         self.project = project
         self.source_id = None
+        self.has_origins = False
         self.loading = True
         self.path.clear()
         self.sheet.clear()
@@ -205,17 +217,20 @@ class ImportPage(DataPage):
             self.sources.setCurrentIndex(
                 max(0, self.sources.findData(selected_id or self.source_id))
             )
+            self.source_id = self.sources.currentData()
         except (ValueError, *OPERATION_ERRORS) as exc:
             self.saved = []
             self.notice.setText(str(exc))
         finally:
             self.loading = False
+        self._refresh_origins_flag()
         self.update_controls()
 
     def _select_saved(self):
         if self.loading:
             return
         self.source_id = self.sources.currentData()
+        self._refresh_origins_flag()
         source = next((s for s in self.saved if s.source_id == self.source_id), None)
         self.loading = True
         self.path.setText(str(source.path) if source else "")
@@ -375,9 +390,5 @@ class ImportPage(DataPage):
         self.preview_button.setEnabled(enabled and bool(self.path.text().strip()))
         self.save_button.setEnabled(enabled and self.preview is not None)
         self.profile_button.setEnabled(enabled and bool(self.saved))
-        try:
-            has_origins = bool(self.project and self.source_id and bulk_manifest(self.project, self.source_id))
-        except (ValueError, *OPERATION_ERRORS):
-            has_origins = False
-        self.origins_button.setVisible(has_origins)
-        self.origins_button.setEnabled(enabled and has_origins)
+        self.origins_button.setVisible(self.has_origins)
+        self.origins_button.setEnabled(enabled and self.has_origins)

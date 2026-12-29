@@ -9,6 +9,15 @@ from pathlib import Path
 
 from dataflow.engine.readers import ReaderError
 
+_MAX_JSON_BYTES = 100 * 1024 * 1024
+
+
+def _checked_source_path(path, label):
+    target = Path(path)
+    if target.is_symlink():
+        raise ReaderError(f"Symbolic links are not supported for {label} sources.")
+    return target.resolve()
+
 
 def scalar(value):
     if value is None:
@@ -44,15 +53,18 @@ def _invalid_constant(value):
 
 @contextmanager
 def open_json(path, options):
+    resolved = _checked_source_path(path, "JSON")
     try:
-        with path.open(encoding="utf-8-sig") as stream:
+        if resolved.stat().st_size > _MAX_JSON_BYTES:
+            raise ReaderError("JSON source exceeds the 100 MiB size limit.")
+        with resolved.open(encoding="utf-8-sig") as stream:
             data = json.load(
                 stream,
                 object_pairs_hook=_pairs,
                 parse_float=Decimal,
                 parse_constant=_invalid_constant,
             )
-    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+    except (OSError, UnicodeError, json.JSONDecodeError, RecursionError) as exc:
         raise ReaderError(f"Could not read JSON: {exc}") from exc
     if not isinstance(data, list) or not data or not all(isinstance(row, dict) for row in data):
         raise ReaderError("JSON must be a nonempty array of flat objects.")
@@ -66,10 +78,21 @@ def open_json(path, options):
 def open_parquet(path, options):
     import duckdb
 
+    resolved = _checked_source_path(path, "Parquet")
     try:
-        with duckdb.connect() as db:
+        with duckdb.connect(
+            ":memory:",
+            config={
+                "allow_unsigned_extensions": "false",
+                "autoinstall_known_extensions": "false",
+                "autoload_known_extensions": "false",
+                "memory_limit": "256MB",
+                "threads": "2",
+            },
+        ) as db:
+            db.execute("SET lock_configuration=true")
             cursor = db.execute(
-                "SELECT * FROM read_parquet(?, hive_partitioning=false)", [str(path)]
+                "SELECT * FROM read_parquet(?, hive_partitioning=false)", [str(resolved)]
             )
             columns = columns_checked(d[0] for d in cursor.description)
 
@@ -93,18 +116,19 @@ def verify_sqlite_snapshot(path):
 
 @contextmanager
 def _sqlite(path):
-    verify_sqlite_snapshot(path)
-    if not Path(path).is_file():
+    resolved = _checked_source_path(path, "SQLite")
+    verify_sqlite_snapshot(resolved)
+    if not resolved.is_file():
         raise ReaderError("SQLite file does not exist.")
     try:
-        db = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro&immutable=1", uri=True)
+        db = sqlite3.connect(resolved.as_uri() + "?mode=ro&immutable=1", uri=True)
         try:
             db.execute("PRAGMA query_only=ON")
             db.execute("PRAGMA trusted_schema=OFF")
             yield db
         finally:
             db.close()
-            verify_sqlite_snapshot(path)
+            verify_sqlite_snapshot(resolved)
     except sqlite3.Error as exc:
         raise ReaderError(f"Could not read SQLite: {exc}") from exc
 

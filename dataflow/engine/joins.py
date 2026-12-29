@@ -1,6 +1,5 @@
 """Exact-key joins with explicit handling of missing, unmatched and ambiguous keys."""
 
-import csv
 import json
 import sqlite3
 import sys
@@ -10,8 +9,10 @@ from uuid import uuid4
 
 from dataflow.engine.dataset import Dataset, load_dataset
 from dataflow.engine.readers import ReadOptions, fingerprint
+from dataflow.shared import csv_safe, write_csv_rows
 from dataflow.storage.metadata import _connect
-from dataflow.storage.sources import SourceStore
+from dataflow.storage.recovery import execution_lease
+from dataflow.storage.sources import SourceStore, stored_source_path
 
 
 @dataclass(frozen=True)
@@ -74,9 +75,9 @@ def join_datasets(left, right, left_keys, right_keys, mode="left"):
 
     def add(lrow, rrow):
         rows.append(
-            (lrow.values if lrow else ("",) * len(left.columns))
-            + (rrow.values if rrow else ("",) * len(right.columns))
-            + (str(lrow.source_row) if lrow else "", str(rrow.source_row) if rrow else "")
+            (lrow.values if lrow else (None,) * len(left.columns))
+            + (rrow.values if rrow else (None,) * len(right.columns))
+            + (str(lrow.source_row) if lrow else None, str(rrow.source_row) if rrow else None)
         )
 
     for key in dict.fromkeys((*lmap, *rmap)):
@@ -143,55 +144,57 @@ def save_join(project, result, left, right, left_keys, right_keys, mode):
     if folder.resolve().parent != project.workspace.resolve():
         raise ValueError("Join output directory is outside the project workspace.")
     store = SourceStore(project)
-    with _connect(project.database_path, mode="ro") as db:
-        store._verify(db, write=True)
-    current = {s.source_id: s for s in store.list_sources()}
-    for source in (left, right):
-        if current.get(source.source_id) != source:
-            raise ValueError("A saved source changed after the join preview. Recompute the join.")
-        if fingerprint(source.path) != source.fingerprint:
-            raise ValueError("An input changed after the join preview. Recompute the join.")
-    folder.mkdir(exist_ok=True)
-    created = []
-    try:
-        with path.open("x", encoding="utf-8-sig", newline="") as file:
-            created.append(path)
-            writer = csv.writer(file)
-            writer.writerow(result.dataset.columns)
-            writer.writerows(row.values for row in result.dataset.rows)
-        with manifest.open("x", encoding="utf-8") as file:
-            created.append(manifest)
-            json.dump(
-                {
-                    "left": str(left.path),
-                    "right": str(right.path),
-                    "left_fingerprint": left.fingerprint,
-                    "right_fingerprint": right.fingerprint,
-                    "left_source_id": left.source_id,
-                    "right_source_id": right.source_id,
-                    "left_options": left.options.to_dict(),
-                    "right_options": right.options.to_dict(),
-                    "left_keys": left_keys,
-                    "right_keys": right_keys,
-                    "mode": mode,
-                    "matched": result.matched,
-                    "output_rows": len(result.dataset.rows),
-                    "issues": [asdict(i) for i in result.issues],
-                },
-                file,
-                ensure_ascii=False,
-                indent=2,
-                default=str,
-            )
-        from dataflow.storage.lineage import record_join
-
-        with _connect(project.database_path) as db:
+    safe_columns = tuple(csv_safe(c) for c in result.dataset.columns)
+    with execution_lease(project):
+        with _connect(project.database_path, mode="ro") as db:
             store._verify(db, write=True)
-            db.execute("BEGIN IMMEDIATE")
-            output = store._save(db, path.resolve(), ReadOptions(), fingerprint(path), result.dataset.columns)
-            record_join(db, project, output, result, left, right)
-        return output, manifest
-    except (OSError, ValueError, RuntimeError, sqlite3.Error):
-        for file in created:
-            file.unlink(missing_ok=True)
-        raise
+        current = {s.source_id: s for s in store.list_sources()}
+        for source in (left, right):
+            if current.get(source.source_id) != source:
+                raise ValueError("A saved source changed after the join preview. Recompute the join.")
+            if fingerprint(source.path) != source.fingerprint:
+                raise ValueError("An input changed after the join preview. Recompute the join.")
+        folder.mkdir(exist_ok=True)
+        created = []
+        try:
+            with path.open("x", encoding="utf-8-sig", newline="") as file:
+                created.append(path)
+                write_csv_rows(file, safe_columns, (row.values for row in result.dataset.rows))
+            with manifest.open("x", encoding="utf-8") as file:
+                created.append(manifest)
+                json.dump(
+                    {
+                        "left": stored_source_path(project.workspace, left.path),
+                        "right": stored_source_path(project.workspace, right.path),
+                        "left_fingerprint": left.fingerprint,
+                        "right_fingerprint": right.fingerprint,
+                        "left_source_id": left.source_id,
+                        "right_source_id": right.source_id,
+                        "left_options": left.options.to_dict(),
+                        "right_options": right.options.to_dict(),
+                        "left_keys": left_keys,
+                        "right_keys": right_keys,
+                        "mode": mode,
+                        "matched": result.matched,
+                        "output_rows": len(result.dataset.rows),
+                        "issues": [asdict(i) for i in result.issues],
+                    },
+                    file,
+                    ensure_ascii=False,
+                    indent=2,
+                    default=str,
+                )
+            from dataflow.storage.lineage import record_join
+
+            with _connect(project.database_path) as db:
+                store._verify(db, write=True)
+                db.execute("BEGIN IMMEDIATE")
+                output = store._save(
+                    db, path.resolve(), ReadOptions(), fingerprint(path), safe_columns
+                )
+                record_join(db, project, output, result, left, right)
+            return output, manifest
+        except (OSError, ValueError, RuntimeError, sqlite3.Error):
+            for file in created:
+                file.unlink(missing_ok=True)
+            raise

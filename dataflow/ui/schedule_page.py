@@ -1,28 +1,31 @@
 """App-lifetime scheduler with project-safe, immutable-version targets."""
 
+import sqlite3
 from datetime import UTC, datetime
 
 from PySide6.QtCore import QDateTime, QTimer
 from PySide6.QtWidgets import (
     QApplication,
-    QCheckBox,
     QComboBox,
     QDateTimeEdit,
-    QFileDialog,
     QHBoxLayout,
-    QLineEdit,
     QSpinBox,
     QTabWidget,
     QVBoxLayout,
 )
 
-from dataflow.engine.scheduler import eligible, poll_projects
+from dataflow.engine.scheduler import eligible, poll_projects_deferred
+from dataflow.reports.scheduled_report import scheduled_report
+from dataflow.storage.metadata import ProjectError
 from dataflow.storage.pipelines import PipelineStore
 from dataflow.storage.schedules import ScheduleStore
-from dataflow.storage.triggers import FileTrigger, TriggerStore, source_slots
+from dataflow.storage.triggers import TriggerStore
 from dataflow.storage.workflows import WorkflowStore
-from dataflow.ui.data_widgets import DataPage, data_table, fill_table
+from dataflow.ui.data_widgets import DataPage, DataTask, data_table, fill_table
 from dataflow.ui.pages import PAGES, card, fields, label, make_button
+from dataflow.ui.trigger_panel import TriggerPanel
+
+__all__ = ["SchedulePage", "local_time"]
 
 
 def local_time(text):
@@ -37,6 +40,12 @@ class SchedulePage(DataPage):
         self.changed = changed
         self.versions = []
         self.schedules = []
+        self.workflow_ids = set()
+        self.workflow_schedules = set()
+        self.triggers = []
+        self._probe_task = None
+        self._closing = False
+
         panel = card()
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(20, 20, 20, 20)
@@ -72,6 +81,7 @@ class SchedulePage(DataPage):
         layout.addWidget(self.add)
         layout.addWidget(self.notice)
         self.content.addWidget(panel)
+
         tabs = QTabWidget()
         tabs.setAccessibleName("Schedules and history")
         panel = card()
@@ -88,6 +98,7 @@ class SchedulePage(DataPage):
         self.table = data_table("scheduleTable", 200)
         layout.addWidget(self.table)
         tabs.addTab(panel, "Saved schedules")
+
         panel = card()
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(20, 20, 20, 20)
@@ -95,92 +106,33 @@ class SchedulePage(DataPage):
         layout.addWidget(self.history)
         tabs.addTab(panel, "Execution history")
         self.content.addWidget(tabs)
-        trigger_panel = card()
-        form = QVBoxLayout(trigger_panel)
-        form.setContentsMargins(20, 20, 20, 20)
-        form.addWidget(label("File and folder automation", "sectionHeading"))
-        self.trigger_version = QComboBox()
-        self.trigger_source = QComboBox()
-        form.addLayout(
-            fields(
-                ("Saved version", self.trigger_version),
-                ("Incoming source slot", self.trigger_source),
-            )
-        )
-        self.trigger_kind = QComboBox()
-        self.trigger_kind.addItems(("File", "Folder"))
-        self.trigger_path = QLineEdit()
-        self.trigger_pattern = QLineEdit("*.csv")
-        form.addLayout(
-            fields(
-                ("Watch", self.trigger_kind),
-                ("File or folder path", self.trigger_path),
-                ("Filename pattern (folder)", self.trigger_pattern),
-            )
-        )
-        self.trigger_browse = make_button("Browse", "triggerBrowse", self._browse_trigger)
-        form.addWidget(self.trigger_browse)
-        self.stable = QSpinBox()
-        self.stable.setRange(2, 3600)
-        self.stable.setValue(5)
-        self.retries = QSpinBox()
-        self.retries.setRange(0, 5)
-        self.retries.setValue(1)
-        self.backoff = QSpinBox()
-        self.backoff.setRange(1, 3600)
-        self.backoff.setValue(30)
-        form.addLayout(
-            fields(
-                ("Stable seconds", self.stable),
-                ("Retry attempts", self.retries),
-                ("Initial backoff seconds", self.backoff),
-            )
-        )
-        self.trigger_report = QComboBox()
-        for name, value in (("No report", ""), ("HTML", "html"), ("PDF", "pdf")):
-            self.trigger_report.addItem(name, value)
-        self.notify = QCheckBox("Show execution notices")
-        self.notify.setChecked(True)
-        form.addLayout(fields(("Report after success", self.trigger_report)))
-        form.addWidget(self.notify)
-        form.addWidget(
-            label(
-                "The selected source slot is replaced only for this automation run. Incoming data is snapshotted after stability checks.",
-                "cardText",
-                True,
-            )
-        )
-        self.trigger_add = make_button(
-            "Save file trigger", "saveFileTrigger", self._add_trigger, primary=True
-        )
-        form.addWidget(self.trigger_add)
-        self.trigger_selection = QComboBox()
-        row = QHBoxLayout()
-        self.trigger_enable = make_button(
-            "Enable", "enableFileTrigger", lambda: self._enable_trigger(True)
-        )
-        self.trigger_disable = make_button(
-            "Disable", "disableFileTrigger", lambda: self._enable_trigger(False)
-        )
-        for widget in (self.trigger_selection, self.trigger_enable, self.trigger_disable):
-            row.addWidget(widget)
-        form.addLayout(row)
-        self.trigger_table = data_table("triggerTable", 150)
-        self.attempt_table = data_table("triggerAttempts", 230)
-        form.addWidget(self.trigger_table)
-        form.addWidget(label("File processing and attempt history", "sectionHeading"))
-        form.addWidget(self.attempt_table)
-        self.content.addWidget(trigger_panel)
+
+        self.trigger_panel = TriggerPanel(self)
+        self.trigger_version = self.trigger_panel.trigger_version
+        self.trigger_source = self.trigger_panel.trigger_source
+        self.trigger_kind = self.trigger_panel.trigger_kind
+        self.trigger_path = self.trigger_panel.trigger_path
+        self.trigger_pattern = self.trigger_panel.trigger_pattern
+        self.trigger_browse = self.trigger_panel.trigger_browse
+        self.stable = self.trigger_panel.stable
+        self.retries = self.trigger_panel.retries
+        self.backoff = self.trigger_panel.backoff
+        self.trigger_report = self.trigger_panel.trigger_report
+        self.notify = self.trigger_panel.notify
+        self.trigger_add = self.trigger_panel.trigger_add
+        self.trigger_selection = self.trigger_panel.trigger_selection
+        self.trigger_enable = self.trigger_panel.trigger_enable
+        self.trigger_disable = self.trigger_panel.trigger_disable
+        self.trigger_table = self.trigger_panel.trigger_table
+        self.attempt_table = self.trigger_panel.attempt_table
+        self.content.addWidget(self.trigger_panel.card)
         self.content.addStretch()
-        self.trigger_version.currentIndexChanged.connect(self._trigger_slots)
-        self.trigger_source.currentIndexChanged.connect(self.update_controls)
-        self.trigger_selection.currentIndexChanged.connect(self.update_controls)
-        self.trigger_kind.currentIndexChanged.connect(self.update_controls)
+
         self.version.currentIndexChanged.connect(self.update_controls)
         self.selection.currentIndexChanged.connect(self.update_controls)
         self.timer = QTimer(self)
         self.timer.setInterval(3000)
-        self.timer.timeout.connect(self.poll)
+        self.timer.timeout.connect(self._timer_poll)
         self.timer.start()
         self.set_project(None)
 
@@ -190,6 +142,9 @@ class SchedulePage(DataPage):
             return
         self.project = project
         self.generation += 1
+        self.workflow_ids = set()
+        self.workflow_schedules = set()
+        self.triggers = []
         self.refresh_sources()
 
     def refresh_sources(self):
@@ -200,12 +155,7 @@ class SchedulePage(DataPage):
             self.trigger_version.currentData(),
             self.trigger_selection.currentData(),
         )
-        self.trigger_version.blockSignals(True)
-        self.trigger_selection.blockSignals(True)
-        self.trigger_version.clear()
-        self.trigger_version.addItem("Choose a saved version", None)
-        self.trigger_selection.clear()
-        self.trigger_selection.addItem("Choose a trigger", None)
+        self.trigger_panel.reset_combos()
         self.triggers = []
         self.version.blockSignals(True)
         self.selection.blockSignals(True)
@@ -215,6 +165,8 @@ class SchedulePage(DataPage):
         self.selection.addItem("Choose a schedule", None)
         self.versions = []
         self.schedules = []
+        self.workflow_ids = set()
+        self.workflow_schedules = set()
         try:
             if self.project:
                 self.versions = PipelineStore(self.project).list_versions()
@@ -223,16 +175,16 @@ class SchedulePage(DataPage):
                 self.workflow_ids = {v.version_id for v in workflow_versions}
                 store = ScheduleStore(self.project)
                 workflow_store = ScheduleStore(self.project, workflow=True)
-                self.schedules = store.list() + workflow_store.list()
-                self.workflow_schedules = {s.schedule_id for s in workflow_store.list()}
+                wf_schedules = workflow_store.list()
+                self.schedules = store.list() + wf_schedules
+                self.workflow_schedules = {s.schedule_id for s in wf_schedules}
                 names = {v.version_id: f"{v.name} v{v.version_no}" for v in self.versions}
                 for version in self.versions:
                     self.version.addItem(names[version.version_id], version.version_id)
-                    self.trigger_version.addItem(names[version.version_id], version.version_id)
-                for s in self.schedules:
+                for sched in self.schedules:
                     self.selection.addItem(
-                        f"{names.get(s.version_id, s.version_id)} · {s.schedule_id[:8]}",
-                        s.schedule_id,
+                        f"{names.get(sched.version_id, sched.version_id)} · {sched.schedule_id[:8]}",
+                        sched.schedule_id,
                     )
                 fill_table(
                     self.table,
@@ -260,55 +212,9 @@ class SchedulePage(DataPage):
                         )
                     ],
                 )
-                trigger_store = TriggerStore(self.project)
-                self.triggers = trigger_store.list()
-                for trigger in self.triggers:
-                    self.trigger_selection.addItem(
-                        f"{names.get(trigger.version_id, trigger.version_id)} - {trigger.trigger_id[:8]}",
-                        trigger.trigger_id,
-                    )
-                fill_table(
-                    self.trigger_table,
-                    ("Version", "Path", "Pattern", "Stable seconds", "Retries", "Enabled"),
-                    [
-                        (
-                            names.get(t.version_id, t.version_id),
-                            t.path,
-                            t.pattern if t.folder else "-",
-                            t.stable_seconds,
-                            t.retries,
-                            "Yes" if t.enabled else "No",
-                        )
-                        for t in self.triggers
-                    ],
-                )
-                fill_table(
-                    self.attempt_table,
-                    (
-                        "File",
-                        "Event status",
-                        "Attempt",
-                        "Attempt status",
-                        "Run",
-                        "Detail",
-                        "Next time",
-                    ),
-                    [
-                        (
-                            e["path"],
-                            e["status"],
-                            e["number"],
-                            e["attempt_status"],
-                            e["run_id"],
-                            e["attempt_detail"] or e["detail"],
-                            local_time(e["next_at"]),
-                        )
-                        for e in trigger_store.history()
-                    ],
-                )
+                self.triggers = self.trigger_panel.populate(self.versions, names, local_time)
             else:
-                fill_table(self.trigger_table, (), ())
-                fill_table(self.attempt_table, (), ())
+                self.trigger_panel.clear_tables()
                 fill_table(self.table, (), ())
                 fill_table(self.history, (), ())
         except Exception as exc:  # noqa: BLE001 - UI boundary
@@ -318,15 +224,7 @@ class SchedulePage(DataPage):
             self.selection.setCurrentIndex(max(0, self.selection.findData(selected)))
             self.version.blockSignals(False)
             self.selection.blockSignals(False)
-            self.trigger_version.setCurrentIndex(
-                max(0, self.trigger_version.findData(previous_trigger))
-            )
-            self.trigger_selection.setCurrentIndex(
-                max(0, self.trigger_selection.findData(selected_trigger))
-            )
-            self.trigger_version.blockSignals(False)
-            self.trigger_selection.blockSignals(False)
-            self._trigger_slots()
+            self.trigger_panel.restore_selection(previous_trigger, selected_trigger)
         self.update_controls()
 
     def _add(self):
@@ -358,129 +256,144 @@ class SchedulePage(DataPage):
             self.notice.setText(str(exc))
 
     def _trigger_slots(self):
-        selected = self.trigger_source.currentData()
-        self.trigger_source.clear()
-        self.trigger_source.addItem("Choose source", None)
-        version = self.trigger_version.currentData()
-        if self.project and version:
-            try:
-                for source in source_slots(self.project, version, version in self.workflow_ids):
-                    self.trigger_source.addItem(source.title, source.source_id)
-            except (ValueError, RuntimeError) as exc:
-                self.notice.setText(str(exc))
-        self.trigger_source.setCurrentIndex(max(0, self.trigger_source.findData(selected)))
-        self.update_controls()
+        self.trigger_panel.update_slots()
 
     def _browse_trigger(self):
-        if self.trigger_kind.currentIndex() == 1:
-            path = QFileDialog.getExistingDirectory(self, "Watch folder", self.trigger_path.text())
-        else:
-            path, _ = QFileDialog.getOpenFileName(self, "Watch file", self.trigger_path.text())
-        if path:
-            self.trigger_path.setText(path)
+        self.trigger_panel.browse_trigger()
 
     def _add_trigger(self):
-        try:
-            version = self.trigger_version.currentData()
-            trigger = FileTrigger(
-                version,
-                self.trigger_source.currentData(),
-                self.trigger_path.text(),
-                workflow=version in self.workflow_ids,
-                folder=self.trigger_kind.currentIndex() == 1,
-                pattern=self.trigger_pattern.text(),
-                stable_seconds=self.stable.value(),
-                retries=self.retries.value(),
-                backoff_seconds=self.backoff.value(),
-                report=self.trigger_report.currentData(),
-                notify=self.notify.isChecked(),
-            )
-            TriggerStore(self.project).save(trigger)
-            self.refresh_sources()
-            self.notice.setText(
-                "File trigger saved. Stable revisions will be processed automatically."
-            )
-        except Exception as exc:  # noqa: BLE001 - UI boundary
-            self.notice.setText(str(exc))
+        self.trigger_panel.add_trigger()
 
     def _enable_trigger(self, enabled):
-        try:
-            TriggerStore(self.project).set_enabled(self.trigger_selection.currentData(), enabled)
-            self.refresh_sources()
-        except Exception as exc:  # noqa: BLE001 - UI boundary
-            self.notice.setText(str(exc))
+        self.trigger_panel.enable_trigger(enabled)
+
+    def _timer_poll(self):
+        if (
+            self._closing
+            or self.busy
+            or self._probe_task is not None
+            or self.other_busy()
+            or QApplication.activeModalWidget()
+        ):
+            return
+        now = datetime.now(UTC)
+        catalog = self.catalog
+
+        def probe():
+            eligible_projects = []
+            for project in catalog.list_projects():
+                if not project.available or project.archived:
+                    continue
+                try:
+                    if eligible(project, now):
+                        eligible_projects.append(project)
+                except (ProjectError, OSError, sqlite3.Error):
+                    continue
+            return eligible_projects
+
+        def probe_ready(projects):
+            if self._closing or not projects:
+                return
+            if self.busy or self.other_busy() or QApplication.activeModalWidget():
+                return
+            self._start_poll(projects, now)
+
+        def probe_failed(message):
+            if not self._closing:
+                self.notice.setText(f"Scheduler could not check projects: {message}")
+
+        def probe_finished():
+            task, self._probe_task = self._probe_task, None
+            if task is not None:
+                task.deleteLater()
+
+        task = self._probe_task = DataTask(probe, self)
+        task.result.connect(probe_ready)
+        task.failed.connect(probe_failed)
+        task.finished.connect(probe_finished)
+        task.start()
 
     def poll(self):
-        if self.busy or self.other_busy() or QApplication.activeModalWidget():
+        if self._closing or self.busy or self.other_busy() or QApplication.activeModalWidget():
             return
-        try:
-            now = datetime.now(UTC)
-            projects = [
-                p
-                for p in self.catalog.list_projects()
-                if p.available and not p.archived and eligible(p, now)
-            ]
-        except Exception as exc:  # noqa: BLE001 - scheduler polling boundary
-            self.notice.setText(f"Scheduler could not check projects: {exc}")
-            return
-        if not projects:
-            return
+        self._start_poll(None, datetime.now(UTC))
 
+    def _start_poll(self, projects, now):
         self._did_run = False
         self._show_notification = False
         previous_notice = self.notice.text()
+        catalog = self.catalog
 
-        def ready(outcome):
+        def work():
+            target_projects = projects if projects is not None else catalog.list_projects()
+            return poll_projects_deferred(target_projects, now)
+
+        def ready(payload):
+            outcomes, pending_reports = payload
+            finalized_details = {}
+            for project, run_id, workflow, fmt, store_kind, target_ids, _notify in pending_reports:
+                try:
+                    path = scheduled_report(project, run_id, workflow, fmt)
+                    detail = f"Report: {path.name}"
+                except Exception as exc:  # noqa: BLE001 - data publication has completed
+                    detail = f"Run completed; report failed: {exc}"
+                try:
+                    if store_kind == "schedule":
+                        ScheduleStore(project, workflow=workflow).update_report_detail(
+                            target_ids[0], detail
+                        )
+                    elif store_kind == "trigger":
+                        TriggerStore(project).update_report_detail(
+                            target_ids[0], target_ids[1], detail
+                        )
+                except Exception as exc:  # noqa: BLE001 - report generated; metadata update best-effort
+                    detail = f"{detail} ({exc})"
+                if run_id is not None:
+                    finalized_details[run_id] = detail
+
             self.notice.setText(previous_notice)
-            if outcome:
-                name, result = outcome
+            if outcomes:
                 self._did_run = True
-                self._show_notification = len(result) < 4 or result[3]
+                self._show_notification = any(len(res) < 4 or res[3] for _, res in outcomes)
                 if not self._show_notification:
                     return
-                self.notice.setText(
-                    f"Scheduled run for {name}: {result[0]}"
-                    + (f" - {result[2]}" if result[2] else "")
-                )
+                messages = []
+                for name, res in outcomes:
+                    if len(res) >= 4 and not res[3]:
+                        continue
+                    status, run_id, detail = res[0], res[1], res[2]
+                    if run_id is not None and run_id in finalized_details:
+                        detail = finalized_details[run_id]
+                    messages.append(
+                        f"Scheduled run for {name}: {status}" + (f" - {detail}" if detail else "")
+                    )
+                if messages:
+                    self.notice.setText("; ".join(messages))
 
-        self.run_task(lambda: poll_projects(projects, now), ready, "Checking automation...")
+        self.run_task(work, ready, "Checking automation...")
         self.changed(False, False, False)
-        self.task.finished.connect(self._finished_schedule)
+        if self.task is not None:
+            self.task.finished.connect(self._finished_schedule)
 
     def _finished_schedule(self):
         if self._did_run:
             self.refresh_sources()
         self.changed(True, self._show_notification, self._did_run)
 
+    def wait_probe(self):
+        self._closing = True
+        self.timer.stop()
+        if self._probe_task is not None and self._probe_task.isRunning():
+            self._probe_task.wait(5000)
+
     def update_controls(self, *_):
         enabled = bool(self.project and not self.busy)
-        for w in (self.version, self.when, self.interval, self.selection, self.report_format):
-            w.setEnabled(enabled)
+        for widget in (self.version, self.when, self.interval, self.selection, self.report_format):
+            widget.setEnabled(enabled)
         self.add.setEnabled(enabled and self.version.currentData() is not None)
         selected = next(
             (s for s in self.schedules if s.schedule_id == self.selection.currentData()), None
         )
         self.enable.setEnabled(enabled and selected is not None and not selected.enabled)
         self.disable.setEnabled(enabled and selected is not None and selected.enabled)
-
-        for widget in (
-            self.trigger_version,
-            self.trigger_source,
-            self.trigger_kind,
-            self.trigger_path,
-            self.trigger_browse,
-            self.stable,
-            self.retries,
-            self.backoff,
-            self.trigger_report,
-            self.notify,
-            self.trigger_selection,
-        ):
-            widget.setEnabled(enabled)
-        self.trigger_pattern.setEnabled(enabled and self.trigger_kind.currentIndex() == 1)
-        self.trigger_add.setEnabled(enabled and self.trigger_source.currentData() is not None)
-        trigger = next(
-            (t for t in self.triggers if t.trigger_id == self.trigger_selection.currentData()), None
-        )
-        self.trigger_enable.setEnabled(enabled and trigger is not None and not trigger.enabled)
-        self.trigger_disable.setEnabled(enabled and trigger is not None and trigger.enabled)
+        self.trigger_panel.update_controls(enabled, self.triggers)

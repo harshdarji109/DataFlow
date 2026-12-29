@@ -1,11 +1,12 @@
 """SQL query editor, dataset browser, history and result export."""
 
 import re
+from itertools import pairwise
 from pathlib import Path
 from threading import Event
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QSyntaxHighlighter, QTextCharFormat
+from PySide6.QtGui import QColor, QKeySequence, QShortcut, QSyntaxHighlighter, QTextCharFormat
 from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
@@ -14,6 +15,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QMessageBox,
     QPlainTextEdit,
     QTabWidget,
     QVBoxLayout,
@@ -25,6 +27,7 @@ from dataflow.storage.analytics import quote
 from dataflow.storage.queries import QueryStore
 from dataflow.ui.data_widgets import DataPage, data_table, fill_table
 from dataflow.ui.pages import PAGES, card, label, make_button
+from dataflow.ui.theme import SQL_COMMENT_COLOR, SQL_KEYWORD_COLOR, SQL_STRING_COLOR
 
 
 class SqlHighlighter(QSyntaxHighlighter):
@@ -32,10 +35,10 @@ class SqlHighlighter(QSyntaxHighlighter):
         patterns = (
             (
                 r"\b(SELECT|FROM|WHERE|WITH|AS|JOIN|ON|AND|OR|GROUP|BY|ORDER|HAVING|LIMIT|OFFSET|DISTINCT|UNION|CASE|WHEN|THEN|ELSE|END|CAST|SUM|COUNT|AVG|MIN|MAX|NULL|DESC|ASC)\b",
-                "#075aa4",
+                SQL_KEYWORD_COLOR,
             ),
-            (r"'(?:''|[^'])*'", "#007362"),
-            (r"--.*$", "#64758a"),
+            (r"'(?:''|[^'])*'", SQL_STRING_COLOR),
+            (r"--.*$", SQL_COMMENT_COLOR),
         )
         for pattern, color in patterns:
             style = QTextCharFormat()
@@ -53,6 +56,7 @@ class SqlPage(DataPage):
         self.cancelled = Event()
         self.query_active = False
         self.loading = False
+        self.dirty = False
         self.history_items = []
         top = QHBoxLayout()
         explorer = card()
@@ -144,9 +148,58 @@ class SqlPage(DataPage):
         layout.addLayout(paging)
         self.content.addWidget(results)
         self.content.addStretch()
-        self.editor.textChanged.connect(self.update_controls)
+        self.editor.textChanged.connect(self._editor_changed)
         self.history.currentIndexChanged.connect(self.update_controls)
+
+        tab_chain = (
+            self.tables,
+            self.alias,
+            self.insert,
+            self.editor,
+            self.run,
+            self.cancel,
+            self.save,
+            self.history,
+            self.load,
+            self.format,
+            self.export,
+        )
+        for first, second in pairwise(tab_chain):
+            self.setTabOrder(first, second)
+
+        save_shortcut = QShortcut(QKeySequence("Ctrl+S"), self)
+        save_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        save_shortcut.activated.connect(self._shortcut_save)
+        run_shortcut = QShortcut(QKeySequence("Ctrl+Return"), self)
+        run_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        run_shortcut.activated.connect(self._shortcut_run)
+
         self.set_project(None)
+
+    def _shortcut_save(self):
+        if self.save.isEnabled():
+            self._save()
+
+    def _shortcut_run(self):
+        if self.run.isEnabled():
+            self._run()
+
+    def _editor_changed(self):
+        if not self.loading:
+            self.dirty = bool(self.editor.toPlainText().strip())
+        self.update_controls()
+
+    def _confirm_discard(self):
+        if self.loading or not self.dirty or not self.editor.toPlainText().strip():
+            return True
+        answer = QMessageBox.question(
+            self,
+            "Unsaved SQL changes",
+            "Replace the current SQL query?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        return answer == QMessageBox.StandardButton.Yes
 
     def set_project(self, project):
         if self.project and project and self.project.project_id == project.project_id:
@@ -157,6 +210,7 @@ class SqlPage(DataPage):
         self.loading = True
         self.tables.clear()
         self.editor.clear()
+        self.dirty = False
         self.result = None
         self.page = 0
         fill_table(self.table, (), ())
@@ -193,7 +247,7 @@ class SqlPage(DataPage):
             if self.datasets:
                 self.tables.setCurrentRow(0)
                 if not self.editor.toPlainText().strip():
-                    self._insert_select()
+                    self._insert_select(confirm=False)
             self.notice.setText(
                 "Select data and run a read-only query."
                 if self.project
@@ -223,13 +277,21 @@ class SqlPage(DataPage):
             self.alias.clear()
         self.update_controls()
 
-    def _insert_select(self):
+    def _insert_select(self, *, confirm=True):
         index = self.tables.currentRow()
         if 0 <= index < len(self.datasets):
+            if confirm and not self._confirm_discard():
+                return
             self.tables.item(index).setCheckState(Qt.CheckState.Checked)
-            self.editor.setPlainText(
-                f"SELECT * FROM {quote(self.datasets[index].alias)} LIMIT 100;"
-            )
+            self.loading = True
+            try:
+                self.editor.setPlainText(
+                    f"SELECT * FROM {quote(self.datasets[index].alias)} LIMIT 100;"
+                )
+                self.dirty = False
+            finally:
+                self.loading = False
+            self.update_controls()
 
     def _refresh_history(self):
         self.history.blockSignals(True)
@@ -257,7 +319,14 @@ class SqlPage(DataPage):
         )
         if not item:
             return
-        self.editor.setPlainText(item.sql)
+        if not self._confirm_discard():
+            return
+        self.loading = True
+        try:
+            self.editor.setPlainText(item.sql)
+            self.dirty = False
+        finally:
+            self.loading = False
         selected = set(item.selection)
         for index in range(self.tables.count()):
             widget = self.tables.item(index)
@@ -272,6 +341,7 @@ class SqlPage(DataPage):
             if missing
             else "Query loaded."
         )
+        self.update_controls()
 
     def _save(self):
         name, accepted = QInputDialog.getText(self, "Save SQL query", "Name")
@@ -284,12 +354,14 @@ class SqlPage(DataPage):
         except Exception as exc:  # noqa: BLE001 - report storage errors
             self.notice.setText(str(exc))
         else:
+            self.dirty = False
             self._refresh_history()
             self.notice.setText(f"Saved query: {name.strip()}")
 
     def _run(self):
         if not self.project or self.busy:
             return
+        self.dirty = False
         project, selection, sql = self.project, self._selection(), self.editor.toPlainText()
         self.result = None
         self.page = 0

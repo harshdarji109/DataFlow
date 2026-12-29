@@ -1,20 +1,14 @@
 """Completed-run analytics: configurable measure, group, exact filters and interactive bars."""
 
 from decimal import localcontext
+from pathlib import Path
 
-from PySide6.QtCore import QLineF, QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QPainter, QPen
-from PySide6.QtWidgets import (
-    QComboBox,
-    QFileDialog,
-    QHBoxLayout,
-    QLineEdit,
-    QMessageBox,
-    QToolTip,
-    QVBoxLayout,
-    QWidget,
+from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QMessageBox
+
+from dataflow.reports.dashboard_report import (
+    finalize_dashboard_export,
+    prepare_dashboard_export,
 )
-
 from dataflow.storage.dashboards import (
     Dashboard,
     DashboardStore,
@@ -24,111 +18,19 @@ from dataflow.storage.dashboards import (
     newer_run,
     targets,
 )
-from dataflow.ui.data_widgets import DataPage, data_table, fill_table
-from dataflow.ui.pages import PAGES, card, fields, label, make_button
+from dataflow.ui.dashboard_panels import (
+    BarChart,
+    build_chart_panel,
+    build_controls_panel,
+    build_dataset_panel,
+    build_drill_section,
+    build_metrics_panel,
+    build_results_panel,
+)
+from dataflow.ui.data_widgets import DataPage, fill_table
+from dataflow.ui.pages import PAGES
 
-
-class BarChart(QWidget):
-    """Native chart, showing the highest groups (hover a bar for its precise value)."""
-
-    def __init__(self):
-        super().__init__()
-        self.values = []
-        self.regions = []
-        self.kind = "bar"
-        self.setMinimumSize(260, 280)
-        self.setMouseTracking(True)
-
-    def set_values(self, values, kind="bar"):
-        self.kind = kind
-        self.values = values[:10]
-        self.update()
-
-    def paintEvent(self, event):
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        self.regions = []
-        data = [(str(k) if k is not None else "(null)", v) for k, v in self.values if v is not None]
-        if not data:
-            painter.setPen(QColor("#4d6465"))
-            painter.drawText(
-                self.rect(), Qt.AlignmentFlag.AlignCenter, "No numeric groups to display"
-            )
-            return
-        if self.kind != "bar":
-            self._vertical(painter, data)
-            return
-        max_abs = max(abs(v) for _, v in data) or 1
-        top = 8
-        height = min(36, (self.height() - 16) / len(data))
-        left = min(180, self.width() * 0.30)
-        right = self.width() - 96
-        zero = left + (right - left) / 2 if any(v < 0 for _, v in data) else left
-        extent = min(zero - left, right - zero) if zero > left else right - left
-        painter.setPen(QColor("#dce4ed"))
-        painter.drawLine(QLineF(zero, top, zero, top + height * len(data)))
-        for i, (name, value) in enumerate(data):
-            y = top + i * height
-            painter.setPen(QColor("#18283a"))
-            painter.drawText(
-                QRectF(0, y, left - 8, height),
-                Qt.AlignmentFlag.AlignVCenter,
-                painter.fontMetrics().elidedText(name, Qt.TextElideMode.ElideRight, int(left - 12)),
-            )
-            width = float(value / max_abs) * extent
-            if value:
-                rect = QRectF(min(zero, zero + width), y + (height - 12) / 2, abs(width), 12)
-                painter.fillRect(rect, QColor("#007867") if value > 0 else QColor("#8194a9"))
-                self.regions.append((rect, name, value))
-            painter.setPen(QPen(QColor("#52637a")))
-            painter.drawText(
-                QRectF(right + 8, y, 88, height),
-                Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
-                painter.fontMetrics().elidedText(str(value), Qt.TextElideMode.ElideRight, 82),
-            )
-
-    def _vertical(self, painter, data):
-        left, right = 20, max(40, self.width() - 20)
-        top, bottom = 20, self.height() - 55
-        low = min(0, min(v for _, v in data))
-        high = max(0, max(v for _, v in data))
-        span = high - low or 1
-        zero = bottom - float((0 - low) / span) * (bottom - top)
-        width = (right - left) / len(data)
-        painter.setPen(QColor("#9eafbc"))
-        painter.drawLine(QLineF(left, zero, right, zero))
-        previous = None
-        for i, (name, value) in enumerate(data):
-            x = left + (i + 0.5) * width
-            y = bottom - float((value - low) / span) * (bottom - top)
-            if self.kind == "line":
-                point = QPointF(x, y)
-                painter.setPen(QPen(QColor("#007867"), 2))
-                if previous is not None:
-                    painter.drawLine(QLineF(previous, point))
-                painter.setBrush(QColor("#007867"))
-                painter.drawEllipse(point, 4, 4)
-                previous = point
-                region = QRectF(x - 8, y - 8, 16, 16)
-            else:
-                region = QRectF(x - width * 0.32, min(y, zero), width * 0.64, max(2, abs(y - zero)))
-                painter.fillRect(region, QColor("#007867") if value >= 0 else QColor("#8194a9"))
-            self.regions.append((region, name, value))
-            painter.setPen(QColor("#52637a"))
-            painter.drawText(
-                QRectF(x - width / 2, bottom + 8, width, 38),
-                Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop,
-                painter.fontMetrics().elidedText(
-                    name, Qt.TextElideMode.ElideRight, max(12, int(width - 5))
-                ),
-            )
-
-    def mouseMoveEvent(self, event):
-        for rect, name, value in self.regions:
-            if rect.contains(event.position()):
-                QToolTip.showText(event.globalPosition().toPoint(), f"{name}: {value}", self)
-                return
-        QToolTip.hideText()
+__all__ = ["BarChart", "DashboardPage"]
 
 
 class DashboardPage(DataPage):
@@ -150,148 +52,18 @@ class DashboardPage(DataPage):
         self.group_heading = "Count"
         self.columns = ()
         self.loading = False
-        panel = card()
-        l = QVBoxLayout(panel)
-        l.setContentsMargins(20, 20, 20, 20)
-        self.selection = QComboBox()
-        self.selection.setObjectName("dashboardRun")
-        l.addLayout(fields(("Completed run or registered source", self.selection)))
-        self.saved = QComboBox()
-        self.dashboard_name = QLineEdit()
-        self.dashboard_name.setPlaceholderText("Dashboard name")
-        l.addLayout(fields(("Saved dashboard", self.saved), ("Name", self.dashboard_name)))
-        row = QHBoxLayout()
-        self.save_dashboard = make_button("Save dashboard", "saveDashboard", self._save_dashboard)
-        self.load_dashboard = make_button("Open", "openDashboard", self._open_dashboard)
-        self.new_dashboard = make_button("New", "newDashboard", self._new_dashboard)
-        self.delete_dashboard = make_button("Delete", "deleteDashboard", self._delete_dashboard)
-        self.refresh_run = make_button(
-            "Latest successful run", "refreshDashboardRun", self._refresh_run
-        )
-        for button in (
-            self.save_dashboard,
-            self.load_dashboard,
-            self.new_dashboard,
-            self.delete_dashboard,
-            self.refresh_run,
-        ):
-            row.addWidget(button)
-        l.addLayout(row)
-        controls = card()
-        settings = QVBoxLayout(controls)
-        settings.setContentsMargins(16, 16, 16, 16)
-        settings.addWidget(label("Analysis settings", "sectionHeading"))
-        self.group = QComboBox()
-        self.group.setObjectName("groupColumn")
-        self.measure = QComboBox()
-        self.measure.setObjectName("measureColumn")
-        self.operation = QComboBox()
-        self.operation.addItems(["count", "sum", "average", "min", "max"])
-        self.operation.setObjectName("aggregation")
-        self.filter_column = QComboBox()
-        self.filter_value = QComboBox()
-        self.filter_column.setObjectName("filterColumn")
-        self.filter_value.setObjectName("filterValue")
-        for name, w in [
-            ("Group by", self.group),
-            ("Measure", self.measure),
-            ("Operation", self.operation),
-            ("Filter column", self.filter_column),
-            ("Filter value", self.filter_value),
-        ]:
-            settings.addLayout(fields((name, w)))
-        self.chart_kind = QComboBox()
-        self.chart_kind.addItems(("bar", "column", "line", "distribution"))
-        settings.addLayout(fields(("Chart type", self.chart_kind)))
-        self.add_filter = make_button("Add exact filter", "addDashboardFilter", self._add_filter)
-        self.clear_filters = make_button(
-            "Clear added filters", "clearDashboardFilters", self._clear_filters
-        )
-        self.filter_summary = label("", "cardText", True)
-        settings.addWidget(self.add_filter)
-        settings.addWidget(self.clear_filters)
-        settings.addWidget(self.filter_summary)
-        self.date_column = QComboBox()
-        self.date_from = QLineEdit()
-        self.date_to = QLineEdit()
-        self.date_from.setPlaceholderText("YYYY-MM-DD")
-        self.date_to.setPlaceholderText("YYYY-MM-DD")
-        settings.addLayout(fields(("Date column", self.date_column)))
-        settings.addLayout(
-            fields(("From (inclusive)", self.date_from), ("To (inclusive)", self.date_to))
-        )
-        self.apply = make_button(
-            "Update dashboard", "updateDashboard", self._calculate, primary=True
-        )
-        settings.addWidget(self.apply)
-        settings.addStretch()
-        l.addWidget(self.notice)
-        self.content.addWidget(panel)
-        metrics = card()
-        ml = QHBoxLayout(metrics)
-        ml.setContentsMargins(20, 20, 20, 20)
-        self.metrics = []
-        for title in ("Rows matching filter", "Aggregate value", "Skipped nonnumeric"):
-            col = QVBoxLayout()
-            col.addWidget(label(title, "cardText", True))
-            value = label("—", "projectHeading", True)
-            col.addWidget(value)
-            ml.addLayout(col, 1)
-            self.metrics.append(value)
-        self.content.addWidget(metrics)
-        graph = card()
-        gl = QVBoxLayout(graph)
-        gl.setContentsMargins(20, 20, 20, 20)
-        self.chart_title = label("Top 10 groups", "sectionHeading")
-        gl.addWidget(self.chart_title)
-        self.chart = BarChart()
-        gl.addWidget(self.chart)
+
+        self.content.addWidget(build_dataset_panel(self))
+        self.content.addWidget(build_metrics_panel(self))
         summary = QHBoxLayout()
         summary.setSpacing(16)
-        summary.addWidget(graph, 2)
-        summary.addWidget(controls, 1)
+        summary.addWidget(build_chart_panel(self), 2)
+        summary.addWidget(build_controls_panel(self), 1)
         self.content.addLayout(summary)
-        details = card()
-        dl = QVBoxLayout(details)
-        dl.setContentsMargins(20, 20, 20, 20)
-        dl.addWidget(label("Grouped results", "sectionHeading"))
-        self.table = data_table("dashboardTable", 220)
-        dl.addWidget(self.table)
-        paging = QHBoxLayout()
-        self.previous = make_button(
-            "Previous", "previousDashboardPage", lambda: self._show_page(-1)
-        )
-        self.next = make_button("Next", "nextDashboardPage", lambda: self._show_page(1))
-        self.page_label = label("", "cardText")
-        paging.addWidget(self.previous)
-        paging.addWidget(self.page_label)
-        paging.addWidget(self.next)
-        paging.addStretch()
-        dl.addLayout(paging)
-        self.content.addWidget(details)
-        self.drill = make_button(
-            "Inspect selected group", "dashboardDrill", lambda: self._drill(True)
-        )
-        self.drill_all = make_button(
-            "Inspect all filtered rows", "dashboardDrillAll", lambda: self._drill(False)
-        )
-        self.export_dashboard = make_button("Export dashboard", "exportDashboard", self._export)
-        row = QHBoxLayout()
-        for button in (self.drill, self.drill_all, self.export_dashboard):
-            row.addWidget(button)
-        self.content.addLayout(row)
-        self.drill_table = data_table("dashboardDrillTable", 220)
-        self.content.addWidget(self.drill_table)
-        self.drill_summary = label("", "cardText")
-        row = QHBoxLayout()
-        self.drill_previous = make_button(
-            "Previous rows", "previousDrill", lambda: self._drill_page(-100)
-        )
-        self.drill_next = make_button("Next rows", "nextDrill", lambda: self._drill_page(100))
-        for widget in (self.drill_previous, self.drill_summary, self.drill_next):
-            row.addWidget(widget)
-        self.content.addLayout(row)
+        self.content.addWidget(build_results_panel(self))
+        build_drill_section(self)
         self.content.addStretch()
+
         self.selection.currentIndexChanged.connect(self._load)
         self.filter_column.currentIndexChanged.connect(self._filter_values)
         self.operation.currentIndexChanged.connect(self.update_controls)
@@ -318,7 +90,7 @@ class DashboardPage(DataPage):
         self.selection.addItem("Select completed run", None)
         try:
             self.datasets = targets(self.project) if self.project else []
-            for kind, identifier, title, _ in self.datasets:
+            for _kind, identifier, title, _ in self.datasets:
                 self.selection.addItem(title, identifier)
             self._refresh_saved()
             self.selection.setCurrentIndex(
@@ -340,8 +112,8 @@ class DashboardPage(DataPage):
         self.columns = ()
         self.chart.set_values([])
         fill_table(self.table, (), ())
-        for v in self.metrics:
-            v.setText("—")
+        for value_label in self.metrics:
+            value_label.setText("—")
         item = next((t for t in self.datasets if t[1] == self.selection.currentData()), None)
         self.last_config = self.last_result = None
         self.drill_offset = self.drill_total = 0
@@ -363,9 +135,9 @@ class DashboardPage(DataPage):
         self.filter_value.clear()
         if item:
             self.columns = item[3]
-            for c in self.columns:
-                for w in (self.group, self.measure, self.filter_column, self.date_column):
-                    w.addItem(c, c)
+            for column in self.columns:
+                for widget in (self.group, self.measure, self.filter_column, self.date_column):
+                    widget.addItem(column, column)
         self.loading = False
         self.update_controls()
         if item and calculate_now:
@@ -598,10 +370,6 @@ class DashboardPage(DataPage):
         )
 
     def _export(self):
-        from pathlib import Path
-
-        from dataflow.reports.dashboard_report import export_dashboard
-
         if not self.last_config:
             return
         filename, _ = QFileDialog.getSaveFileName(
@@ -614,8 +382,12 @@ class DashboardPage(DataPage):
             return
         config, project = self.last_config, self.project
         self.run_task(
-            lambda: export_dashboard(project, config, filename, overwrite=Path(filename).exists()),
-            lambda path: self.notice.setText(f"Dashboard exported to {path}"),
+            lambda: prepare_dashboard_export(
+                project, config, filename, overwrite=Path(filename).exists()
+            ),
+            lambda prepared: self.notice.setText(
+                f"Dashboard exported to {finalize_dashboard_export(prepared)}"
+            ),
             "Exporting dashboard...",
         )
 
@@ -668,7 +440,8 @@ class DashboardPage(DataPage):
         self.load_dashboard.setEnabled(enabled and self.saved.currentData() is not None)
         self.delete_dashboard.setEnabled(enabled and self.saved.currentData() is not None)
         self.new_dashboard.setEnabled(loaded)
-        self.refresh_run.setEnabled(loaded and self._target()[0] == "run")
+        target = self._target()
+        self.refresh_run.setEnabled(loaded and target is not None and target[0] == "run")
         self.add_filter.setEnabled(loaded and self.filter_column.currentData() is not None)
         self.clear_filters.setEnabled(loaded)
         available = loaded and self.last_result is not None

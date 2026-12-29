@@ -5,8 +5,14 @@ from itertools import pairwise
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 
+_ICON_CACHE: dict[tuple[str, str, int], QIcon] = {}
+
 
 def icon(name, color, size=20):
+    key = (str(name), str(color), int(size))
+    cached = _ICON_CACHE.get(key)
+    if cached is not None:
+        return cached
     pixmap = QPixmap(size * 2, size * 2)
     pixmap.setDevicePixelRatio(2)
     pixmap.fill(Qt.GlobalColor.transparent)
@@ -113,5 +119,7 @@ def icon(name, color, size=20):
         line((8, 11), (16, 11))
         line((8, 15), (16, 15))
     painter.end()
-    return QIcon(pixmap)
+    result = QIcon(pixmap)
+    _ICON_CACHE[key] = result
+    return result
 

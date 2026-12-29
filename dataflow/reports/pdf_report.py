@@ -1,9 +1,10 @@
 """Print the same escaped report document to a paginated A4 PDF."""
 
 import os
+import re
 from pathlib import Path
 
-from PySide6.QtCore import QMarginsF, QSizeF
+from PySide6.QtCore import QMarginsF, QSizeF, QThread
 from PySide6.QtGui import (
     QFont,
     QFontDatabase,
@@ -16,12 +17,32 @@ from PySide6.QtGui import (
 
 from dataflow.storage.metadata import ProjectError
 
+_STYLE_BLOCK_RE = re.compile(r"(<style\b[^>]*>)(.*?)(</style>)", re.IGNORECASE | re.DOTALL)
+
+
+def require_gui_thread(
+    missing_app_message="Report generation requires the DataFlow application or headless worker.",
+):
+    app = QGuiApplication.instance()
+    if app is None:
+        raise ProjectError(missing_app_message)
+    if QThread.currentThread() != app.thread():
+        raise ProjectError("PDF and chart rendering must run on the GUI thread.")
+
+
+def _apply_style_font(html, family):
+    escaped = family.replace("\\", "\\\\").replace('"', '\\"')
+    css_family = f'"{escaped}"' if any(ch in family for ch in " ,;'\"") else escaped
+
+    def _replace(match):
+        head, body, tail = match.groups()
+        return head + body.replace("Arial,sans-serif", css_family) + tail
+
+    return _STYLE_BLOCK_RE.sub(_replace, html)
+
 
 def report_font():
-    if QGuiApplication.instance() is None:
-        raise ProjectError(
-            "Report generation requires the DataFlow application or headless worker."
-        )
+    require_gui_thread()
     # The Windows offscreen Qt plugin may not discover system fonts automatically.
     if "Arial" not in QFontDatabase.families():
         folder = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts"
@@ -38,6 +59,7 @@ def report_font():
 
 
 def write_pdf(path, html):
+    require_gui_thread()
     family = report_font()
     writer = QPdfWriter(str(path))
     writer.setResolution(96)
@@ -47,8 +69,7 @@ def write_pdf(path, html):
     document = QTextDocument()
     document.setDefaultFont(QFont(family, 10))
     document.setDocumentMargin(5)
-    document.setHtml(
-        html.replace("Arial,sans-serif", family).replace("<thead>", "").replace("</thead>", "")
-    )
+    styled_html = _apply_style_font(html, family).replace("<thead>", "").replace("</thead>", "")
+    document.setHtml(styled_html)
     document.setPageSize(QSizeF(writer.pageLayout().paintRectPixels(writer.resolution()).size()))
     document.print_(writer)

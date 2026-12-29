@@ -1,10 +1,10 @@
 """Shared rule contract, strict configuration checks and traceable review events."""
 
 from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation
 
 from dataflow.engine.dataset import Cell, Dataset
-from dataflow.engine.profiling import valid_type
+from dataflow.engine.numbers import parse_bounded_decimal
+from dataflow.engine.profiling import DECIMAL
 
 
 class RuleError(ValueError):
@@ -80,12 +80,11 @@ def missing(value):
 
 def number(value):
     """Strict decimal conversion. Reject booleans, infinities and unbounded exponents."""
-    if missing(value) or isinstance(value, bool) or not valid_type(str(value), "Decimal"):
+    if missing(value) or isinstance(value, bool):
         raise RuleError("Expected a finite decimal number.")
-    try:
-        result = Decimal(str(value).strip())
-    except InvalidOperation as exc:
-        raise RuleError("Expected a finite decimal number.") from exc
-    if not result.is_finite() or len(result.as_tuple().digits) > 38 or abs(result.adjusted()) > 308:
+    if not DECIMAL.fullmatch(str(value).strip()):
+        raise RuleError("Expected a finite decimal number.")
+    result = parse_bounded_decimal(value)
+    if result is None:
         raise RuleError("Number exceeds supported precision or range (38 significant digits).")
     return result

@@ -75,7 +75,7 @@ def _load(project, choice):
         columns, rows = run.columns, store.clean(run.run_id)
     else:
         raise ProjectError("Select a managed revision or completed run.")
-    return columns, [tuple(None if v is None else str(v) for v in row) for row in rows]
+    return columns, [tuple(None if v is None or v == "" else str(v) for v in row) for row in rows]
 
 
 def compare(project, old, new, key=None):

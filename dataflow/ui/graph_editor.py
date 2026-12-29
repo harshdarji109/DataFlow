@@ -326,10 +326,13 @@ class GraphEditor(QDialog):
         except ValueError:
             cols = self.columns
         dialog = StepDialog(cols, parent=self)
-        if dialog.exec() and dialog.result_step:
-            self.positions = self.current_positions()
-            self.steps.append(dialog.result_step)
-            self._render()
+        try:
+            if dialog.exec() and dialog.result_step:
+                self.positions = self.current_positions()
+                self.steps.append(dialog.result_step)
+                self._render()
+        finally:
+            dialog.deleteLater()
 
     def _edit(self):
         key = self._selected()
@@ -344,13 +347,18 @@ class GraphEditor(QDialog):
             self.notice.setText(str(exc))
             return
         dialog = StepDialog(cols, step, self)
-        if dialog.exec() and dialog.result_step:
-            self.positions = self.current_positions()
-            self.steps = [
-                replace(dialog.result_step, depends_on=s.depends_on) if s.step_id == key else s
-                for s in self.steps
-            ]
-            self._render()
+        try:
+            if dialog.exec() and dialog.result_step:
+                self.positions = self.current_positions()
+                self.steps = [
+                    replace(dialog.result_step, depends_on=s.depends_on)
+                    if s.step_id == key
+                    else s
+                    for s in self.steps
+                ]
+                self._render()
+        finally:
+            dialog.deleteLater()
 
     def _remove(self):
         key = self._selected()

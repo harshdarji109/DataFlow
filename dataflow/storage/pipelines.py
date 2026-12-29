@@ -7,7 +7,8 @@ from uuid import uuid4
 from dataflow.engine.dataset import Dataset
 from dataflow.engine.pipeline import Step, validate_pipeline
 from dataflow.engine.readers import ReadOptions
-from dataflow.storage.metadata import ProjectError, _connect, _now
+from dataflow.storage.db_utils import sqlite_table_exists
+from dataflow.storage.metadata import ProjectError, _connect, _now, ensure_project_migrations
 from dataflow.storage.sources import Source, SourceStore, stored_source_path
 
 
@@ -67,9 +68,7 @@ class PipelineStore:
     def list_versions(self):
         with _connect(self.project.database_path, mode="ro") as db:
             self.sources._verify(db)
-            if not db.execute(
-                "SELECT 1 FROM sqlite_master WHERE name='pipeline_versions' AND type='table'"
-            ).fetchone():
+            if not sqlite_table_exists(db, "pipeline_versions"):
                 return []
             rows = db.execute(
                 """SELECT p.pipeline_id,v.* FROM pipelines p JOIN pipeline_versions v
@@ -85,7 +84,15 @@ class PipelineStore:
         with _connect(self.project.database_path) as db:
             self.sources._verify(db, write=True)
             db.execute("BEGIN IMMEDIATE")
-            source = next((s for s in self.sources.list_sources() if s.source_id == source_id), None)
+            row = (
+                db.execute(
+                    "SELECT * FROM sources WHERE source_id=? AND project_id=?",
+                    (source_id, self.project.project_id),
+                ).fetchone()
+                if sqlite_table_exists(db, "sources")
+                else None
+            )
+            source = self.sources._decode(row) if row else None
             if source is None:
                 raise ProjectError("Select a saved source in this project.")
             ordered, _ = validate_pipeline(Dataset.from_rows(source.columns, []), steps)
@@ -104,6 +111,11 @@ class PipelineStore:
                 pipeline_id TEXT NOT NULL REFERENCES pipelines(pipeline_id), name TEXT NOT NULL,
                 version_no INTEGER NOT NULL, source_id TEXT NOT NULL REFERENCES sources(source_id),
                 steps_json TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(pipeline_id,version_no))""")
+            db.execute(
+                "CREATE INDEX IF NOT EXISTS idx_pipeline_versions_pipeline_id "
+                "ON pipeline_versions(pipeline_id)"
+            )
+            ensure_project_migrations(db)
             columns = {r[1] for r in db.execute("PRAGMA table_info(pipeline_versions)")}
             if "layout_json" not in columns:
                 db.execute(

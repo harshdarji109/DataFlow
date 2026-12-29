@@ -2,56 +2,39 @@
 
 import json
 from dataclasses import replace
+from itertools import pairwise
 from threading import Event
 from uuid import uuid4
 
-from PySide6.QtCore import QPointF, Signal
-from PySide6.QtGui import QColor, QPen
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QComboBox,
-    QGraphicsItem,
-    QGraphicsRectItem,
     QGraphicsScene,
-    QGraphicsSimpleTextItem,
     QGraphicsView,
     QHBoxLayout,
-    QInputDialog,
     QLineEdit,
     QMessageBox,
     QPlainTextEdit,
     QProgressBar,
 )
 
-from dataflow.engine.pipeline import Step
 from dataflow.engine.workflow import Node, evaluate
-from dataflow.storage.sources import SourceStore
 from dataflow.storage.workflows import WorkflowStore
 from dataflow.ui.data_widgets import DataPage, data_table, fill_table
 from dataflow.ui.pages import PAGES, fields, label, make_button
-from dataflow.ui.step_dialog import StepDialog
+from dataflow.ui.workflow_canvas import (
+    WorkflowItem,
+    render_workflow_graph,
+    update_workflow_edges,
+)
+from dataflow.ui.workflow_dialogs import (
+    collect_run_passwords,
+    configure_workflow_node,
+    pick_option,
+)
 
-
-class WorkflowItem(QGraphicsRectItem):
-    def __init__(self, node, moved):
-        super().__init__(0, 0, 175, 56)
-        self.node_id = node.node_id
-        self.moved = moved
-        self.setBrush(QColor("#e8f0f5"))
-        self.setPen(QPen(QColor("#728b9d")))
-        self.setZValue(1)
-        self.setFlags(
-            QGraphicsItem.GraphicsItemFlag.ItemIsMovable
-            | QGraphicsItem.GraphicsItemFlag.ItemIsSelectable
-            | QGraphicsItem.GraphicsItemFlag.ItemSendsGeometryChanges
-        )
-        title = QGraphicsSimpleTextItem(f"{node.kind.title()} - {node.name[:20]}", self)
-        title.setPos(6, 17)
-        self.setToolTip(node.name)
-
-    def itemChange(self, change, value):
-        if change == QGraphicsItem.GraphicsItemChange.ItemPositionHasChanged:
-            self.moved(self.node_id, value)
-        return super().itemChange(change, value)
+__all__ = ["WorkflowItem", "WorkflowPage"]
 
 
 class WorkflowPage(DataPage):
@@ -63,11 +46,14 @@ class WorkflowPage(DataPage):
         self.items = {}
         self.edges = []
         self.rendering = False
+        self.loading = False
+        self.dirty = False
         self.cancelled = Event()
         self.versions = []
         self.results = {}
         self.workflow_id = None
         self.saved_version = None
+
         self.saved = QComboBox()
         self.name = QLineEdit()
         self.name.setPlaceholderText("Workflow name")
@@ -124,9 +110,63 @@ class WorkflowPage(DataPage):
         self.history_view = make_button("View run details", "workflowHistory", self._history)
         self.content.addWidget(self.history_view)
         self.content.addStretch()
+
         self.saved.currentIndexChanged.connect(self._load)
         self.selection.currentIndexChanged.connect(self._show_node)
+        self.name.textChanged.connect(self._on_name_changed)
+
+        tab_chain = (
+            self.saved,
+            self.name,
+            self.new,
+            self.save,
+            self.run,
+            self.convert,
+            self.kind,
+            self.selection,
+            self.add,
+            self.edit,
+            self.remove,
+            self.preview,
+            self.graph,
+            self.history,
+            self.history_view,
+        )
+        for first, second in pairwise(tab_chain):
+            self.setTabOrder(first, second)
+
+        save_shortcut = QShortcut(QKeySequence("Ctrl+S"), self)
+        save_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        save_shortcut.activated.connect(self._shortcut_save)
+        run_shortcut = QShortcut(QKeySequence("Ctrl+Return"), self)
+        run_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        run_shortcut.activated.connect(self._shortcut_run)
+
         self.set_project(None)
+
+    def _shortcut_save(self):
+        if self.save.isEnabled():
+            self._save()
+
+    def _shortcut_run(self):
+        if self.run.isEnabled():
+            self._run()
+
+    def _on_name_changed(self):
+        if not self.loading:
+            self.dirty = True
+
+    def _confirm_discard(self):
+        if self.loading or not self.dirty or not self.nodes:
+            return True
+        answer = QMessageBox.question(
+            self,
+            "Unsaved workflow changes",
+            "Discard unsaved workflow changes?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        return answer == QMessageBox.StandardButton.Yes
 
     def set_project(self, project):
         if self.project and project and self.project.project_id == project.project_id:
@@ -134,7 +174,7 @@ class WorkflowPage(DataPage):
             return
         self.project = project
         self.generation += 1
-        self._new()
+        self._reset()
         self.refresh_sources()
 
     def refresh_sources(self):
@@ -158,188 +198,52 @@ class WorkflowPage(DataPage):
         self.saved.blockSignals(False)
         self.update_controls()
 
-    def _new(self):
-        self.nodes, self.results = [], {}
-        self.workflow_id = self.saved_version = None
-        self.name.clear()
-        self.saved.blockSignals(True)
-        self.saved.setCurrentIndex(0)
-        self.saved.blockSignals(False)
+    def _reset(self):
+        self.loading = True
+        try:
+            self.nodes, self.results = [], {}
+            self.workflow_id = self.saved_version = None
+            self.name.clear()
+            self.saved.blockSignals(True)
+            self.saved.setCurrentIndex(0)
+            self.saved.blockSignals(False)
+            self.dirty = False
+        finally:
+            self.loading = False
         self._render()
 
+    def _new(self):
+        if not self._confirm_discard():
+            return
+        self._reset()
+
     def _load(self):
+        if self.loading:
+            return
         version = next((v for v in self.versions if v.version_id == self.saved.currentData()), None)
-        if version:
+        if not version:
+            return
+        if not self._confirm_discard():
+            self.saved.blockSignals(True)
+            self.saved.setCurrentIndex(max(0, self.saved.findData(self.saved_version)))
+            self.saved.blockSignals(False)
+            return
+        self.loading = True
+        try:
             self.nodes = list(version.nodes)
             self.name.setText(version.name)
             self.workflow_id, self.saved_version = version.workflow_id, version.version_id
             self.results = {}
-            self._render()
-
-    def _pick(self, title, options, current=None):
-        if not options:
-            raise ValueError("Add the required upstream nodes or registered sources first.")
-        names = [name for name, _ in options]
-        index = next((i for i, (_, value) in enumerate(options) if value == current), 0)
-        chosen, ok = QInputDialog.getItem(self, "Workflow node", title, names, index, False)
-        return options[names.index(chosen)][1] if ok else None
-
-    def _configure(self, kind, old=None):
-        name, ok = QInputDialog.getText(
-            self, "Workflow node", "Node name", text=old.name if old else kind.title()
-        )
-        if not ok:
-            return
-        node_id = old.node_id if old else uuid4().hex
-        params = dict(old.params) if old else {}
-        inputs = []
-        if kind == "source":
-            sources = SourceStore(self.project).list_sources()
-            source_id = self._pick(
-                "Registered source",
-                [(f"{s.title} - {s.source_id[:8]}", s.source_id) for s in sources],
-                params.get("source_id"),
-            )
-            if source_id is None:
-                return
-            follow = self._pick(
-                "Source revision",
-                [("Pin current revision", False), ("Follow latest saved source", True)],
-                params.get("follow_latest", False),
-            )
-            if follow is None:
-                return
-            params = {"source_id": source_id, "follow_latest": follow}
-        else:
-            options = [
-                (f"{n.name} - {n.node_id[:6]}", n.node_id)
-                for n in self.nodes
-                if n.node_id != node_id and n.kind not in ("output", "destination")
-            ]
-            count = 2 if kind in ("join", "append") else 1
-            if kind == "append":
-                count, ok = QInputDialog.getInt(
-                    self,
-                    "Append",
-                    "Number of inputs",
-                    max(2, len(old.inputs) if old else 2),
-                    2,
-                    100,
-                )
-                if not ok:
-                    return
-            for index in range(count):
-                prior = old.inputs[index] if old and index < len(old.inputs) else None
-                input_id = self._pick(
-                    f"Input {index + 1}",
-                    [(n, key) for n, key in options if key not in inputs],
-                    prior,
-                )
-                if input_id is None:
-                    return
-                inputs.append(input_id)
-            if kind in ("rule", "join"):
-                # Preflight only the selected ancestors, allowing other branches to be incomplete.
-                by_id = {n.node_id: n for n in self.nodes}
-                ancestors = set()
-
-                def visit(key):
-                    if key in ancestors:
-                        return
-                    ancestors.add(key)
-                    for parent in by_id[key].inputs:
-                        visit(parent)
-
-                for key in inputs:
-                    visit(key)
-                schemas = evaluate(
-                    self.project,
-                    [n for n in self.nodes if n.node_id in ancestors],
-                    schema_only=True,
-                    require_outputs=False,
-                )
-                if kind == "rule":
-                    dialog = StepDialog(
-                        schemas[inputs[0]].dataset.columns,
-                        Step.from_dict(params["step"]) if "step" in params else None,
-                        self,
-                    )
-                    if not dialog.exec():
-                        return
-                    params = {"step": dialog.result_step.to_dict()}
-                else:
-                    left, right = [schemas[key].dataset.columns for key in inputs]
-                    left_key = self._pick(
-                        "Left join key",
-                        [(c, c) for c in left],
-                        (params.get("left_keys") or [None])[0],
-                    )
-                    if left_key is None:
-                        return
-                    right_key = self._pick(
-                        "Right join key",
-                        [(c, c) for c in right],
-                        (params.get("right_keys") or [None])[0],
-                    )
-                    if right_key is None:
-                        return
-                    mode = self._pick(
-                        "Join mode",
-                        [(c, c) for c in ("left", "inner", "right", "full")],
-                        params.get("mode"),
-                    )
-                    if mode is None:
-                        return
-                    params = {"left_keys": [left_key], "right_keys": [right_key], "mode": mode}
-        if kind == "destination":
-            from dataflow.storage.connections import ConnectionStore
-
-            profile_id = self._pick(
-                "Saved destination connection",
-                [
-                    (p.name + " - " + p.connection_id[:6], p.connection_id)
-                    for p in ConnectionStore(self.project).list()
-                ],
-                params.get("connection_id"),
-            )
-            if profile_id is None:
-                return
-            profile = next(
-                p for p in ConnectionStore(self.project).list() if p.connection_id == profile_id
-            )
-            schema, ok = QInputDialog.getText(
-                self,
-                "Destination",
-                "Schema",
-                text=params.get("schema", "public" if profile.kind == "PostgreSQL" else "main"),
-            )
-            if not ok:
-                return
-            table, ok = QInputDialog.getText(
-                self, "Destination", "Table", text=params.get("table", "")
-            )
-            if not ok:
-                return
-            append = self._pick(
-                "Publication mode",
-                [("New table", False), ("Append to existing table", True)],
-                params.get("append", False),
-            )
-            if append is None:
-                return
-            params = {
-                "connection_id": profile_id,
-                "schema": schema,
-                "table": table,
-                "append": append,
-            }
-        return Node(
-            node_id, kind, name.strip(), tuple(inputs), params, old.position if old else None
-        )
+            self.dirty = False
+        finally:
+            self.loading = False
+        self._render()
 
     def _change(self, old=None):
         try:
-            node = self._configure(old.kind if old else self.kind.currentText(), old)
+            node = configure_workflow_node(
+                self, self.project, self.nodes, old.kind if old else self.kind.currentText(), old
+            )
             if node:
                 candidate = (
                     [node if n.node_id == node.node_id else n for n in self.nodes]
@@ -351,6 +255,7 @@ class WorkflowPage(DataPage):
                 ordered_nodes(candidate, require_outputs=False)
                 self.nodes = candidate
                 self.saved_version, self.results = None, {}
+                self.dirty = True
                 self._render(node.node_id)
         except (ValueError, RuntimeError, OSError) as exc:
             self.notice.setText(str(exc))
@@ -370,6 +275,7 @@ class WorkflowPage(DataPage):
             return
         self.nodes = [n for n in self.nodes if n.node_id != key]
         self.saved_version, self.results = None, {}
+        self.dirty = True
         self._render()
 
     def _select_graph(self):
@@ -387,42 +293,18 @@ class WorkflowPage(DataPage):
             replace(n, position=(value.x(), value.y())) if n.node_id == key else n
             for n in self.nodes
         ]
-        self._update_edges()
-
-    def _update_edges(self):
-        for line, parent, child in self.edges:
-            start = self.items[parent].pos() + QPointF(175, 28)
-            end = self.items[child].pos() + QPointF(0, 28)
-            line.setLine(start.x(), start.y(), end.x(), end.y())
-        self.scene.setSceneRect(self.scene.itemsBoundingRect().adjusted(-30, -30, 30, 30))
+        self.dirty = True
+        update_workflow_edges(self.scene, self.items, self.edges)
 
     def _render(self, selected=None):
-        from dataflow.engine.workflow import ordered_nodes
-
         self.rendering = True
         self.selection.blockSignals(True)
         self.selection.clear()
-        self.scene.clear()
-        self.items, self.edges = {}, []
-        if self.nodes:
-            levels, counts = {}, {}
-            for node in ordered_nodes(self.nodes, require_outputs=False):
-                level = 1 + max((levels[p] for p in node.inputs), default=-1)
-                levels[node.node_id] = level
-                lane = counts.get(level, 0)
-                counts[level] = lane + 1
-                item = WorkflowItem(node, self._move)
-                self.scene.addItem(item)
-                self.items[node.node_id] = item
-                item.setPos(*(node.position or (level * 205, lane * 80)))
-                for parent in node.inputs:
-                    line = self.scene.addLine(0, 0, 0, 0, QPen(QColor("#71869b"), 2))
-                    self.edges.append((line, parent, node.node_id))
-            for node in self.nodes:
-                self.selection.addItem(f"{node.name} ({node.kind})", node.node_id)
+        self.items, self.edges = render_workflow_graph(self.scene, self.nodes, self._move)
+        for node in self.nodes:
+            self.selection.addItem(f"{node.name} ({node.kind})", node.node_id)
         self.selection.setCurrentIndex(max(0, self.selection.findData(selected)))
         self.selection.blockSignals(False)
-        self._update_edges()
         self.rendering = False
         self._show_node()
         self.update_controls()
@@ -432,9 +314,12 @@ class WorkflowPage(DataPage):
         from dataflow.storage.lineage import _descriptor
         from dataflow.storage.pipelines import PipelineStore
 
+        if not self._confirm_discard():
+            return
         versions = PipelineStore(self.project).list_versions()
         try:
-            selected = self._pick(
+            selected = pick_option(
+                self,
                 "Convert a saved pipeline into a separate workflow",
                 [(f"{v.name} v{v.version_no}", v.version_id) for v in versions],
             )
@@ -460,9 +345,14 @@ class WorkflowPage(DataPage):
                         )
                     )
             nodes.append(Node("output", "output", "Clean output", (nodes[-1].node_id,)))
-            self._new()
-            self.nodes = nodes
-            self.name.setText(version.name + " workflow")
+            self._reset()
+            self.loading = True
+            try:
+                self.nodes = nodes
+                self.name.setText(version.name + " workflow")
+                self.dirty = False
+            finally:
+                self.loading = False
             self._render()
             self.notice.setText(
                 "Converted to a new workflow draft. Save to create its first version."
@@ -493,6 +383,7 @@ class WorkflowPage(DataPage):
             )
             self.workflow_id, self.saved_version = version.workflow_id, version.version_id
             self.nodes = list(version.nodes)
+            self.dirty = False
             self.refresh_sources()
             self.saved.setCurrentIndex(self.saved.findData(version.version_id))
             self.notice.setText(f"Saved version {version.version_no}.")
@@ -527,33 +418,9 @@ class WorkflowPage(DataPage):
         self.cancelled.clear()
         self.progress.setRange(0, max(1, len(self.nodes)))
         self.progress.setValue(0)
-        from dataflow.storage.connections import ConnectionStore
-
-        profiles = {p.connection_id: p for p in ConnectionStore(project).list()}
-        passwords = {}
-        destinations = [n for n in self.nodes if n.kind == "destination"]
-        if (
-            destinations
-            and QMessageBox.question(
-                self,
-                "Publish workflow destinations",
-                "Run the configured database publications after saving local outputs?",
-            )
-            != QMessageBox.StandardButton.Yes
-        ):
+        passwords = collect_run_passwords(self, project, self.nodes)
+        if passwords is None:
             return
-        for node in destinations:
-            profile = profiles.get(node.params["connection_id"])
-            if profile and profile.kind == "PostgreSQL" and profile.connection_id not in passwords:
-                password, ok = QInputDialog.getText(
-                    self,
-                    "Database credentials",
-                    f"Password for {profile.name}",
-                    QLineEdit.EchoMode.Password,
-                )
-                if not ok:
-                    return
-                passwords[profile.connection_id] = password
 
         def ready(result):
             _, self.results, outputs = result

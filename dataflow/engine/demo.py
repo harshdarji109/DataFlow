@@ -60,11 +60,18 @@ def demo(domain):
         print(f"Units: {units}; revenue: INR {sum(totals.values()) // 100}.{sum(totals.values()) % 100:02d}")
         for product, paise in totals.items():
             print(f"  {product}: INR {paise // 100}.{paise % 100:02d}")
-        assert (result.input_count, result.accepted_count, result.excluded_count, units,
-                sum(totals.values())) == (6, 4, 2, 10, 430000)
+        if (
+            result.input_count,
+            result.accepted_count,
+            result.excluded_count,
+            units,
+            sum(totals.values()),
+        ) != (6, 4, 2, 10, 430000):
+            raise RuntimeError("Stage C sales demo verification failed.")
     else:
         print("Accepted IDs:", ", ".join(row["Student ID"] for row in result.clean.records()))
-        assert (result.input_count, result.accepted_count, result.excluded_count) == (5, 3, 2)
+        if (result.input_count, result.accepted_count, result.excluded_count) != (5, 3, 2):
+            raise RuntimeError("Stage C attendance demo verification failed.")
     return result
 
 

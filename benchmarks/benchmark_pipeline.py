@@ -5,6 +5,8 @@ import csv
 import ctypes
 import json
 import platform
+import statistics
+import subprocess
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -99,6 +101,8 @@ def benchmark(blocks, extra_columns=0):
         store.complete(publication_run, result)
         publication = perf_counter() - start
         return {
+            "blocks": blocks,
+            "rows": expected[0],
             "input_rows": expected[0],
             "input_columns": len(dataset.columns),
             "accepted": expected[1],
@@ -115,25 +119,100 @@ def benchmark(blocks, extra_columns=0):
         }
 
 
+def _run_trial_subprocess(blocks, extra_columns):
+    repo_root = Path(__file__).resolve().parents[1]
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "benchmarks.benchmark_pipeline",
+            "--single-trial",
+            "--blocks",
+            str(blocks),
+            "--extra-columns",
+            str(extra_columns),
+        ],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(
+            f"Benchmark trial failed for blocks={blocks}: {proc.stderr or proc.stdout}"
+        )
+    lines = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+    if not lines:
+        raise RuntimeError(f"Benchmark trial produced no output for blocks={blocks}.")
+    return json.loads(lines[-1])
+
+
+def _aggregate_trials(blocks, samples, trials, warmup):
+    base = samples[0]
+    mems = [s["process_peak_working_set_mib"] for s in samples if s["process_peak_working_set_mib"] is not None]
+    return {
+        "blocks": blocks,
+        "rows": base["rows"],
+        "input_rows": base["input_rows"],
+        "input_columns": base["input_columns"],
+        "accepted": base["accepted"],
+        "excluded": base["excluded"],
+        "revenue_paise": base["revenue_paise"],
+        "trials": trials,
+        "warmup": warmup,
+        "read_seconds": round(statistics.median(s["read_seconds"] for s in samples), 4),
+        "engine_seconds": round(statistics.median(s["engine_seconds"] for s in samples), 4),
+        "end_to_end_seconds": round(statistics.median(s["end_to_end_seconds"] for s in samples), 4),
+        "snapshot_publication_seconds": round(
+            statistics.median(s["snapshot_publication_seconds"] for s in samples), 4
+        ),
+        "dashboard_sum_seconds": round(
+            statistics.median(s["dashboard_sum_seconds"] for s in samples), 4
+        ),
+        "process_peak_working_set_mib": round(statistics.median(mems), 1) if mems else None,
+        "rows_per_second": round(statistics.median(s["rows_per_second"] for s in samples), 1),
+        "verified": all(s["verified"] for s in samples),
+    }
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--blocks", nargs="+", type=int, default=[100, 1000, 5000])
+    parser.add_argument("--blocks", nargs="+", type=int, default=[100, 1000, 5000, 20000])
     parser.add_argument("--extra-columns", type=int, default=0)
+    parser.add_argument("--trials", type=int, default=3)
+    parser.add_argument("--warmup", type=int, default=1)
+    parser.add_argument("--single-trial", action="store_true")
     parser.add_argument("--output", type=Path, default=Path("benchmarks/results.json"))
     args = parser.parse_args()
     if not all(1 <= n <= 100000 for n in args.blocks):
         parser.error("blocks must be between 1 and 100000")
     if not 0 <= args.extra_columns <= 100:
         parser.error("extra columns must be between 0 and 100")
+    if not 1 <= args.trials <= 20:
+        parser.error("trials must be between 1 and 20")
+    if not 0 <= args.warmup <= 10:
+        parser.error("warmup must be between 0 and 10")
+    if args.single_trial:
+        if len(args.blocks) != 1:
+            parser.error("--single-trial requires a single --blocks value")
+        row = benchmark(args.blocks[0], args.extra_columns)
+        print(json.dumps(row), flush=True)
+        return
     result = {
         "timestamp_utc": datetime.now(UTC).isoformat(),
         "python": sys.version.split()[0],
         "platform": platform.platform(),
+        "trials": args.trials,
+        "warmup": args.warmup,
         "workload": "Unique groups of six sample sales rows; exact duplicate and negative quantity per block",
         "results": [],
     }
     for n in args.blocks:
-        row = benchmark(n, args.extra_columns)
+        for _ in range(args.warmup):
+            warm = _run_trial_subprocess(n, args.extra_columns)
+            assert warm["verified"]
+        samples = [_run_trial_subprocess(n, args.extra_columns) for _ in range(args.trials)]
+        row = _aggregate_trials(n, samples, args.trials, args.warmup)
         result["results"].append(row)
         print(json.dumps(row), flush=True)
     args.output.parent.mkdir(parents=True, exist_ok=True)

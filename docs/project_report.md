@@ -1,7 +1,7 @@
 # MCA project report — DataFlow
 
 **Title:** DataFlow — Automated Data Engineering & Analytics Platform
-**Release:** 0.27.0 (Stage F, Phase 27)
+**Release:** 0.32.0
 **Programme:** Master of Computer Applications
 
 ## Abstract
@@ -36,20 +36,27 @@ records. It is not intended to replace enterprise orchestration or BI platforms.
 ## Scope and requirements
 Intended users include students, analysts, small teams and individuals who
 work with structured offline data. Functional modules are project management,
-import, profiling, rules, pipeline creation, background execution, run history,
-dashboard, reports, joins, graph editor and schedules. Nonfunctional goals
+import and bulk import, profiling and the Data Quality assistant, rules and
+versioned pipelines, background execution, run history, SQL Workspace,
+SchemaGuard, DataTime revisions/comparisons, Data Lineage, Pipeline Studio
+multi-source workflows, Data Connect (PostgreSQL, SQLite and DuckDB), Analytics
+Studio dashboards, HTML/PDF/tabular reports and exports, joins, graph editing,
+file-trigger automation, schedules and a headless worker. Nonfunctional goals
 include local privacy, repeatability, responsiveness, source protection and
 recoverability. The packaged target is Windows x64; development uses Python
-3.13 x64, VS Code and the project virtual environment.
+3.12–3.14 (64-bit), VS Code and the project virtual environment.
 
 ## Methodology and implementation
-Stages A–F followed incremental development and verification. Python and
-PySide6 provide the desktop and worker orchestration. SQLite manages project
-metadata and versions; DuckDB stores analytical snapshots and reads/writes
-Parquet; openpyxl reads/writes Excel. The custom Python engine handles the
-individual rule operations and types. PyInstaller bundles a standalone release.
-pytest, pytest-qt and Ruff verify behavior and style. See the architecture
-document for component, sequence and entity relationship diagrams.
+Incremental development and verification produced the v0.32.0 architecture.
+Python and PySide6 provide the desktop and worker orchestration. SQLite (with
+WAL journaling and `schema_migrations`) manages project metadata, revisions,
+schedules and versions; DuckDB stores analytical snapshots with SQL pushdown
+and reads/writes Parquet; openpyxl and defusedxml safely read/write Excel
+workbooks; psycopg connects to PostgreSQL with SSL/redaction guards. The
+custom Python engine handles the individual rule operations and types.
+PyInstaller bundles a standalone release. pytest, pytest-qt and Ruff verify
+behavior and style. See the architecture document for component, sequence and
+entity relationship diagrams.
 
 An imported source is identified by its path, settings and fingerprint.
 Profiling recommends types without mutating the file. The user configures
@@ -74,9 +81,8 @@ see benchmarks/results.json and development_status.md for observed timings.
 Results are specific to the test laptop and workload, not universal limits.
 
 ## Future scope and conclusion
-Potential extensions include streaming or out-of-core processing, additional
-database connectors, true branching/merging pipelines, service-based scheduling
-and collaborative administration. The current product focuses on local,
+Potential extensions include distributed or out-of-core processing, additional
+database connectors, service-based scheduling and collaborative administration. The current product focuses on local,
 auditable structured-data preparation and analysis. It demonstrates data
 engineering, database design, desktop development and software testing in
 a single coherent MCA project.

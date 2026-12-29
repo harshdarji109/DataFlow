@@ -340,10 +340,13 @@ class ProjectsPage(Page):
 
     def _new_project(self):
         dialog = ProjectDialog(self.store, self.default_folder, parent=self)
-        if dialog.exec() == QDialog.DialogCode.Accepted:
-            self.search.clear()
-            self.filter.setCurrentIndex(0)
-            self.refresh(selected_id=dialog.saved_project.project_id)
+        try:
+            if dialog.exec() == QDialog.DialogCode.Accepted:
+                self.search.clear()
+                self.filter.setCurrentIndex(0)
+                self.refresh(selected_id=dialog.saved_project.project_id)
+        finally:
+            dialog.deleteLater()
 
     def _open_existing(self):
         filename, _ = QFileDialog.getOpenFileName(
@@ -377,8 +380,11 @@ class ProjectsPage(Page):
         if project is None or project.archived or not project.available:
             return
         dialog = ProjectDialog(self.store, self.default_folder, project, self)
-        if dialog.exec() == QDialog.DialogCode.Accepted:
-            self.refresh(selected_id=project.project_id)
+        try:
+            if dialog.exec() == QDialog.DialogCode.Accepted:
+                self.refresh(selected_id=project.project_id)
+        finally:
+            dialog.deleteLater()
 
     def _archive_selected(self):
         project = self._selected()

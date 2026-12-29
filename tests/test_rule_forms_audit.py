@@ -221,7 +221,7 @@ for operation, expected in [
 
 for operator, value, expected in [
     ("equals", "2", [("2",)]),
-    ("not_equals", "2", [("1",), ("3",)]),
+    ("not_equals", "2", [("1",), ("3",), ("",)]),
     ("contains", "2", [("2",)]),
     ("gt", "2", [("3",)]),
     ("gte", "2", [("2",), ("3",)]),

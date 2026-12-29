@@ -1,6 +1,6 @@
 # Architecture and data model
 
-DataFlow is a local, layered desktop application. Python 3.13 hosts PySide6/Qt
+DataFlow is a local, layered desktop application. Python 3.12–3.14 (64-bit) hosts PySide6/Qt
 Widgets; Qt worker threads keep lengthy work off the event loop. The source
 readers preserve raw values and validate headers. openpyxl handles XLSX; DuckDB
 handles Parquet and analytical run persistence; SQLite stores workspace metadata.

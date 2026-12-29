@@ -1,8 +1,9 @@
 """Saved database profiles, read-only inspection and transactional publication."""
 
-import csv
 import json
+import re
 import sqlite3
+import urllib.parse
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -14,10 +15,13 @@ from psycopg import sql
 
 from dataflow.engine.dataset import load_dataset
 from dataflow.engine.readers import ReadOptions, fingerprint
-from dataflow.storage.lineage import _exists
-from dataflow.storage.metadata import _connect, _now
+from dataflow.shared import write_csv_rows
+from dataflow.storage.db_utils import sqlite_table_exists
+from dataflow.storage.metadata import _connect, _now, ensure_project_migrations
 from dataflow.storage.recovery import execution_lease
 from dataflow.storage.sources import SourceStore
+
+SSL_MODES = ("disable", "allow", "prefer", "require", "verify-ca", "verify-full")
 
 
 @dataclass(frozen=True)
@@ -29,6 +33,57 @@ class Connection:
     port: int = 5432
     user: str = ""
     connection_id: str = ""
+    sslmode: str = "prefer"
+
+
+def redact_secret(text, password=""):
+    """Redact PostgreSQL URIs, conninfo password fields, and explicit password tokens."""
+    value = "" if text is None else str(text)
+    value = re.sub(
+        r"(?i)(postgres(?:ql)?://[^:/\s@]+:)([^@\s]+)(@)",
+        r"\1[redacted]\3",
+        value,
+    )
+    value = re.sub(r"(?i)\bpassword\s*=\s*'[^']*'", "password='[redacted]'", value)
+    value = re.sub(r'(?i)\bpassword\s*=\s*"[^"]*"', 'password="[redacted]"', value)
+    value = re.sub(r"(?i)\bpassword\s*=\s*([^\s'\"]+)", "password=[redacted]", value)
+    if password:
+        candidates = list(
+            dict.fromkeys(
+                s
+                for s in (
+                    password,
+                    urllib.parse.quote(password, safe=""),
+                    urllib.parse.quote_plus(password),
+                )
+                if s
+            )
+        )
+        candidates.sort(key=len, reverse=True)
+        for secret in candidates:
+            if len(secret) >= 4:
+                value = value.replace(secret, "[redacted]")
+            else:
+                value = re.sub(
+                    rf"(?<![A-Za-z0-9]){re.escape(secret)}(?![A-Za-z0-9])",
+                    "[redacted]",
+                    value,
+                )
+    return value
+
+
+def _validate_postgres(profile):
+    if profile.sslmode not in SSL_MODES:
+        raise ValueError(f"Choose a supported SSL mode: {', '.join(SSL_MODES)}.")
+    for label, field_val in (
+        ("host", profile.host),
+        ("user", profile.user),
+        ("database", profile.database),
+    ):
+        if not field_val.strip() or any(bad in field_val for bad in ("://", "=", "\n", "\r", "\x00")):
+            raise ValueError(f"PostgreSQL {label} contains unsupported characters.")
+    if not isinstance(profile.port, int) or isinstance(profile.port, bool) or not 1 <= profile.port <= 65535:
+        raise ValueError("Enter a PostgreSQL host, port and username.")
 
 
 def identifier(value):
@@ -67,12 +122,14 @@ def connect(profile, password="", *, write=False):
             else:
                 db.execute("COMMIT")
     elif profile.kind == "PostgreSQL":
+        _validate_postgres(profile)
         with psycopg.connect(
             host=profile.host,
             port=profile.port,
             dbname=profile.database,
             user=profile.user,
             password=password,
+            sslmode=profile.sslmode,
             connect_timeout=5,
             application_name="DataFlow",
         ) as db:
@@ -154,7 +211,7 @@ class ConnectionStore:
     def list(self):
         with _connect(self.project.database_path, mode="ro") as db:
             self.sources._verify(db)
-            if not _exists(db, "database_connections"):
+            if not sqlite_table_exists(db, "database_connections"):
                 return []
             return [
                 Connection(**json.loads(r[0]))
@@ -170,15 +227,14 @@ class ConnectionStore:
             or profile.kind not in ("SQLite", "PostgreSQL", "DuckDB")
         ):
             raise ValueError("Enter a name, database and supported connection type.")
-        if profile.kind == "PostgreSQL" and (
-            not profile.host.strip() or not profile.user.strip() or not 1 <= profile.port <= 65535
-        ):
-            raise ValueError("Enter a PostgreSQL host, port and username.")
+        if profile.kind == "PostgreSQL":
+            _validate_postgres(profile)
         profile = replace(profile, connection_id=profile.connection_id or uuid4().hex)
         with _connect(self.project.database_path) as db:
             self.sources._verify(db, write=True)
             db.execute("""CREATE TABLE IF NOT EXISTS database_connections (
                 connection_id TEXT PRIMARY KEY, name TEXT NOT NULL, profile_json TEXT NOT NULL)""")
+            ensure_project_migrations(db)
             db.execute(
                 "INSERT INTO database_connections VALUES (?,?,?) ON CONFLICT(connection_id) DO UPDATE SET name=excluded.name,profile_json=excluded.profile_json",
                 (profile.connection_id, profile.name, json.dumps(asdict(profile))),
@@ -188,7 +244,7 @@ class ConnectionStore:
     def extraction_history(self):
         with _connect(self.project.database_path, mode="ro") as db:
             self.sources._verify(db)
-            if not _exists(db, "database_extracts"):
+            if not sqlite_table_exists(db, "database_extracts"):
                 return []
             return [
                 dict(r)
@@ -227,20 +283,18 @@ class ConnectionStore:
                         else f"SELECT {', '.join(map(identifier, columns))} FROM {target}"
                     )
                     cursor = db.execute(query)
-                    row_count = 0
+
+                    def _format_row(row):
+                        return [v.hex() if isinstance(v, bytes) else v for v in row]
+
                     with path.open("x", encoding="utf-8-sig", newline="") as stream:
                         created = True
-                        writer = csv.writer(stream)
-                        writer.writerow(columns)
                         records = (
                             iter(cursor.fetchone, None) if profile.kind == "DuckDB" else cursor
                         )
-                        for row in records:
-                            writer.writerow(
-                                "" if v is None else v.hex() if isinstance(v, bytes) else str(v)
-                                for v in row
-                            )
-                            row_count += 1
+                        safe_columns, row_count = write_csv_rows(
+                            stream, columns, (_format_row(row) for row in records)
+                        )
                 with _connect(self.project.database_path) as db:
                     self.sources._verify(db, write=True)
                     db.execute("BEGIN IMMEDIATE")
@@ -249,6 +303,11 @@ class ConnectionStore:
                         schema_name TEXT NOT NULL, table_name TEXT NOT NULL, source_id TEXT NOT NULL,
                         fingerprint TEXT NOT NULL, columns_json TEXT NOT NULL, row_count INTEGER NOT NULL,
                         created_at TEXT NOT NULL)""")
+                    db.execute(
+                        "CREATE INDEX IF NOT EXISTS idx_database_extracts_source_conn "
+                        "ON database_extracts(source_id, connection_id)"
+                    )
+                    ensure_project_migrations(db)
                     if (
                         refresh_source_id
                         and not db.execute(
@@ -262,7 +321,7 @@ class ConnectionStore:
                         path.resolve(),
                         ReadOptions(),
                         fingerprint(path),
-                        columns,
+                        safe_columns,
                         source_id=refresh_source_id,
                     )
                     from dataflow.storage.source_revisions import capture_revision
@@ -308,7 +367,7 @@ class ConnectionStore:
         try:
             count = self._write(profile, schema, table, source, password, append=append)
         except Exception as exc:  # noqa: BLE001 - report operation failure
-            detail = str(exc).replace(password, "[redacted]") if password else str(exc)
+            detail = redact_secret(exc, password)
             with _connect(self.project.database_path) as db:
                 db.execute(
                     "UPDATE database_publications SET status='failed',detail=? WHERE publication_id=?",
@@ -325,7 +384,7 @@ class ConnectionStore:
     def recover_interrupted(self):
         with _connect(self.project.database_path) as db:
             self.sources._verify(db, write=True)
-            if not _exists(db, "database_publications"):
+            if not sqlite_table_exists(db, "database_publications"):
                 return 0
             return db.execute(
                 "UPDATE database_publications SET status='unknown',detail=? WHERE status='pending'",
@@ -335,7 +394,7 @@ class ConnectionStore:
     def publications(self):
         with _connect(self.project.database_path, mode="ro") as db:
             self.sources._verify(db)
-            if not _exists(db, "database_publications"):
+            if not sqlite_table_exists(db, "database_publications"):
                 return []
             return [
                 dict(r)

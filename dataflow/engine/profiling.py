@@ -4,11 +4,12 @@ import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import datetime
-from decimal import Decimal, InvalidOperation
 
+from dataflow.engine.numbers import parse_bounded_decimal
 from dataflow.engine.readers import DEFAULT_OPTIONS, ReaderError, open_dataset
 
 TYPES = ("Text", "Integer", "Decimal", "Date")
+_TYPES_BY_CASEFOLD = {kind.casefold(): kind for kind in TYPES}
 DATE_FORMATS = ("%Y-%m-%d", "%d/%m/%Y", "%m/%d/%Y", "%d-%m-%Y", "%Y/%m/%d")
 INTEGER = re.compile(r"[+-]?[0-9]+\Z")
 DECIMAL = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?\Z")
@@ -63,12 +64,7 @@ def valid_type(value, kind, date_format=""):
     if kind == "Integer":
         return bool(INTEGER.fullmatch(value))
     if kind == "Decimal":
-        if not DECIMAL.fullmatch(value):
-            return False
-        try:
-            return Decimal(value).is_finite()
-        except InvalidOperation:
-            return False
+        return bool(DECIMAL.fullmatch(value)) and parse_bounded_decimal(value) is not None
     if kind == "Date":
         if date_format:
             try:
@@ -140,7 +136,12 @@ def profile_records(columns, records, overrides=None):
         values = counts[index]
         suggested = suggest_type(values)
         setting = overrides.get(column, {})
-        kind = setting.get("type", suggested)
+        raw_kind = setting.get("type", suggested)
+        kind = (
+            _TYPES_BY_CASEFOLD.get(raw_kind.casefold(), raw_kind)
+            if isinstance(raw_kind, str)
+            else raw_kind
+        )
         date_format = setting.get("date_format", "")
         if kind not in TYPES or (date_format and date_format not in DATE_FORMATS):
             raise ReaderError(f"Invalid type or date format setting for {column}.")

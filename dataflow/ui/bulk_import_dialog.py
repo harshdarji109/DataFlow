@@ -32,6 +32,7 @@ class BulkImportDialog(QDialog):
         super().__init__(parent)
         self.project = project
         self.task = None
+        self._sheet_tasks = []
         self.cancelled = Event()
         self.files = ()
         self.plan = None
@@ -152,6 +153,7 @@ class BulkImportDialog(QDialog):
             )
 
     def add_paths(self, paths):
+        pending_xlsx = []
         for value in paths:
             path = Path(value).resolve()
             if path.suffix.lower() not in (".csv", ".xlsx"):
@@ -163,14 +165,14 @@ class BulkImportDialog(QDialog):
             item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
             self.file_table.setItem(row, 0, item)
             sheets = QComboBox()
-            if path.suffix.lower() == ".xlsx":
-                try:
-                    sheets.addItems(list_sheets(path))
-                except (OSError, ReaderError) as exc:
-                    self.notice.setText(f"{path.name}: {exc}")
+            is_xlsx = path.suffix.lower() == ".xlsx"
+            if is_xlsx:
+                sheets.addItem("Loading sheets…", None)
+                sheets.setEnabled(False)
+                pending_xlsx.append((sheets, path))
             else:
                 sheets.addItem("—", None)
-            sheets.setEnabled(path.suffix.lower() == ".xlsx")
+                sheets.setEnabled(False)
             sheets.currentIndexChanged.connect(self._invalidate)
             self.file_table.setCellWidget(row, 1, sheets)
             header = QSpinBox()
@@ -180,6 +182,51 @@ class BulkImportDialog(QDialog):
             self.file_table.setCellWidget(row, 2, header)
             self.file_table.setItem(row, 3, QTableWidgetItem("Pending"))
         self._invalidate()
+        if pending_xlsx:
+            self._load_sheets_async(pending_xlsx)
+
+    def _load_sheets_async(self, pending_xlsx):
+        targets = [(combo, path) for combo, path in pending_xlsx]
+
+        def worker():
+            results = []
+            for _combo, path in targets:
+                try:
+                    results.append((path, list_sheets(path), None))
+                except (OSError, ReaderError) as exc:
+                    results.append((path, (), str(exc)))
+            return results
+
+        def apply_results(results):
+            for (combo, path), (_p, names, error) in zip(targets, results, strict=True):
+                try:
+                    combo.blockSignals(True)
+                    combo.clear()
+                    if error:
+                        self.notice.setText(f"{path.name}: {error}")
+                    else:
+                        combo.addItems(names)
+                        combo.setEnabled(True)
+                except RuntimeError:
+                    continue
+                finally:
+                    try:
+                        combo.blockSignals(False)
+                    except RuntimeError:
+                        pass
+            self.update_controls()
+
+        task = DataTask(worker, self)
+        self._sheet_tasks.append(task)
+
+        def finished():
+            if task in self._sheet_tasks:
+                self._sheet_tasks.remove(task)
+            task.deleteLater()
+
+        task.result.connect(apply_results)
+        task.finished.connect(finished)
+        task.start()
 
     def _remove(self):
         for row in sorted({item.row() for item in self.file_table.selectedItems()}, reverse=True):
@@ -205,7 +252,12 @@ class BulkImportDialog(QDialog):
         inputs = []
         for row in range(self.file_table.rowCount()):
             path = Path(self.file_table.item(row, 0).text())
-            sheet = self.file_table.cellWidget(row, 1).currentText()
+            combo = self.file_table.cellWidget(row, 1)
+            sheet = (
+                combo.currentText()
+                if path.suffix.lower() == ".xlsx" and combo.isEnabled() and combo.count() > 0
+                else None
+            )
             inputs.append(
                 (
                     path,
@@ -213,7 +265,7 @@ class BulkImportDialog(QDialog):
                         self.encoding.currentText(),
                         self.delimiter.currentData(),
                         self.file_table.cellWidget(row, 2).value(),
-                        sheet if path.suffix.lower() == ".xlsx" else None,
+                        sheet,
                     ),
                 )
             )
@@ -222,10 +274,26 @@ class BulkImportDialog(QDialog):
     def _inspect(self):
         inputs = self._inputs()
         self._invalidate()
+
+        def worker():
+            resolved = []
+            for path, opts in inputs:
+                if path.suffix.lower() == ".xlsx" and opts.sheet is None:
+                    try:
+                        names = list_sheets(path)
+                        if names:
+                            opts = ReadOptions(
+                                opts.encoding, opts.delimiter, opts.header_row, names[0]
+                            )
+                    except (OSError, ReaderError):
+                        pass
+                resolved.append((path, opts))
+            return inspect_bulk(
+                resolved, cancel=self.cancelled.is_set, progress=self.inspection_progress.emit
+            )
+
         self._task(
-            lambda: inspect_bulk(
-                inputs, cancel=self.cancelled.is_set, progress=self.inspection_progress.emit
-            ),
+            worker,
             self._inspected,
             "Inspecting files…",
         )
@@ -310,11 +378,21 @@ class BulkImportDialog(QDialog):
         self.cancelled.set()
         self.notice.setText("Cancelling operation…")
 
+    def _wait_sheet_tasks(self):
+        for task in list(self._sheet_tasks):
+            if task.isRunning():
+                task.wait(5000)
+
     def reject(self):
         if self.task:
             self._cancel()
         else:
+            self._wait_sheet_tasks()
             super().reject()
+
+    def closeEvent(self, event):
+        self._wait_sheet_tasks()
+        super().closeEvent(event)
 
     def update_controls(self, *_):
         idle = self.task is None

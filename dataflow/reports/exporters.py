@@ -1,15 +1,14 @@
 """Atomic exports of completed run snapshots, without touching original sources."""
 
-import csv
 import json
-import os
-import tempfile
 from decimal import Decimal
 from pathlib import Path
 
 from openpyxl import Workbook
 
+from dataflow.shared import atomic_write_file, write_csv_rows
 from dataflow.storage.analytics import AnalyticsStore, _insert_rows, quote
+from dataflow.storage.db_utils import sqlite_table_exists
 from dataflow.storage.metadata import ProjectError, _connect
 
 REVIEW_COLUMNS = (
@@ -26,69 +25,72 @@ REVIEW_COLUMNS = (
 
 
 def atomic_output(destination, write, *, overwrite=False):
-    destination = Path(destination).resolve()
-    if destination.exists() and not overwrite:
-        raise ProjectError(
-            "Destination already exists. Choose another file or confirm replacement."
-        )
-    fd, name = tempfile.mkstemp(
-        prefix=".dataflow-", suffix=destination.suffix, dir=destination.parent
+    return atomic_write_file(
+        destination,
+        write,
+        overwrite=overwrite,
+        error_cls=ProjectError,
+        exists_message="Destination already exists. Choose another file or confirm replacement.",
     )
-    os.close(fd)
-    temp = Path(name)
-    try:
-        write(temp)
-        if overwrite:
-            os.replace(temp, destination)
-        elif os.name == "nt":
-            os.rename(temp, destination)  # Windows rename refuses existing destination
-        else:
-            os.link(temp, destination)
-    finally:
-        temp.unlink(missing_ok=True)
-    return destination
 
 
-def _protect(store, run, destination):
-    protect_destination(store.project, destination)
+def _protect(store, run, destination, *, db=None):
+    protect_destination(store.project, destination, db=db)
     if run.status != "completed":
         raise ProjectError("Select a completed run.")
 
 
-def protect_destination(project, destination):
+def protect_destination(project, destination, *, db=None):
     target = Path(destination).resolve()
     store = AnalyticsStore(project)
     if target == store.path.resolve() or target == project.database_path.resolve():
         raise ProjectError("Choose an export location outside the project databases.")
-    if store.path.exists():
-        with store.connect() as db:
-            for (source_json,) in db.execute("SELECT source_json FROM runs").fetchall():
+    if db is not None:
+        for (source_json,) in db.execute("SELECT source_json FROM runs").fetchall():
+            if (project.workspace / json.loads(source_json)["path"]).resolve() == target:
+                raise ProjectError("Export cannot replace an original input file.")
+    elif store.path.exists():
+        with store.connect() as conn:
+            for (source_json,) in conn.execute("SELECT source_json FROM runs").fetchall():
                 if (project.workspace / json.loads(source_json)["path"]).resolve() == target:
                     raise ProjectError("Export cannot replace an original input file.")
     from dataflow.storage.pipelines import PipelineStore
     from dataflow.storage.sources import SourceStore
 
     sources = SourceStore(project).list_sources()
-    sources.extend(v.source_revision for v in PipelineStore(project).list_versions() if v.source_revision)
+    sources.extend(
+        v.source_revision for v in PipelineStore(project).list_versions() if v.source_revision
+    )
     if any(source.path.resolve() == target for source in sources):
         raise ProjectError("Export cannot replace a registered input file.")
     from dataflow.storage.workflows import WorkflowStore
-    if any((project.workspace / n.params["revision"]["path"]).resolve() == target
-           for v in WorkflowStore(project).list_versions() for n in v.nodes if n.kind == "source" and n.params.get("revision")):
+
+    if any(
+        (project.workspace / n.params["revision"]["path"]).resolve() == target
+        for v in WorkflowStore(project).list_versions()
+        for n in v.nodes
+        if n.kind == "source" and n.params.get("revision")
+    ):
         raise ProjectError("Export cannot replace a pinned workflow input file.")
-    with _connect(project.database_path, mode="ro") as db:
-        if db.execute("SELECT 1 FROM sqlite_master WHERE name='trigger_events'").fetchone() and any((project.workspace / row[0]).resolve() == target for row in db.execute("SELECT path FROM trigger_events")):
+    with _connect(project.database_path, mode="ro") as meta_db:
+        if sqlite_table_exists(meta_db, "trigger_events") and any(
+            (project.workspace / row[0]).resolve() == target
+            for row in meta_db.execute("SELECT path FROM trigger_events")
+        ):
             raise ProjectError("Export cannot replace an original automation input file.")
-        if db.execute("SELECT 1 FROM sqlite_master WHERE name='managed_revisions'").fetchone() and any((project.workspace / row[0]).resolve() == target for row in db.execute("SELECT managed_path FROM managed_revisions")):
+        if sqlite_table_exists(meta_db, "managed_revisions") and any(
+            (project.workspace / row[0]).resolve() == target
+            for row in meta_db.execute("SELECT managed_path FROM managed_revisions")
+        ):
             raise ProjectError("Export cannot replace a managed source revision.")
-        if db.execute("SELECT 1 FROM sqlite_master WHERE name='import_batches'").fetchone():
-            for (payload,) in db.execute("SELECT manifest_json FROM import_batches"):
+        if sqlite_table_exists(meta_db, "import_batches"):
+            for (payload,) in meta_db.execute("SELECT manifest_json FROM import_batches"):
                 for entry in json.loads(payload)["inputs"]:
                     if (project.workspace / entry["path"]).resolve() == target:
                         raise ProjectError("Export cannot replace an original bulk input file.")
 
 
-def _xlsx(path, headers, rows):
+def _xlsx(path, headers, rows, *, batched=False):
     workbook = Workbook(write_only=True)
     sheet = workbook.create_sheet("DataFlow")
     from openpyxl.cell import WriteOnlyCell
@@ -108,8 +110,13 @@ def _xlsx(path, headers, rows):
         return result
 
     sheet.append(safe_row(headers))
-    for row in rows:
-        sheet.append(safe_row(row))
+    if batched:
+        for batch in rows:
+            for row in batch:
+                sheet.append(safe_row(row))
+    else:
+        for row in rows:
+            sheet.append(safe_row(row))
     workbook.save(path)
     workbook.close()
 
@@ -142,37 +149,38 @@ def export_run(store, run_id, destination, *, kind="clean", overwrite=False):
             # DuckDB writes typed Parquet directly; no alternate Python Arrow runtime required.
             from dataflow.storage.analytics import _table
 
+            table_name = _table(run_id)
             if kind == "clean":
                 query = (
                     "SELECT "
                     + ",".join(f"c{i} AS {quote(c)}" for i, c in enumerate(headers))
-                    + f" FROM {_table(run_id)} ORDER BY source_row"
+                    + f" FROM {table_name} ORDER BY source_row"
                 )
+                params = [str(path)]
             else:
                 query = (
-                    "SELECT source_row,step_id,code,reason,excluded,column_name,related_row,original_json,working_json FROM review_events WHERE run_id="
-                    + "'"
-                    + run_id
-                    + "' ORDER BY ordinal"
+                    "SELECT source_row,step_id,code,reason,excluded,column_name,related_row,"
+                    "original_json,working_json FROM review_events WHERE run_id=? ORDER BY ordinal"
                 )
+                params = [run_id, str(path)]
             with store.connect() as db:
-                db.execute(
-                    "COPY ("
-                    + query
-                    + ") TO "
-                    + "'"
-                    + str(path).replace("'", "''")
-                    + "' (FORMAT PARQUET)"
-                )
+                db.execute(f"COPY ({query}) TO ? (FORMAT PARQUET)", params)
             return
-        rows = store.clean(run_id) if kind == "clean" else store.review(run_id)
-        if suffix == ".xlsx":
-            _xlsx(path, headers, rows)
-        else:
-            with path.open("w", encoding="utf-8-sig", newline="") as stream:
-                writer = csv.writer(stream)
-                writer.writerow(headers)
-                writer.writerows(rows)
+
+        stream_ctx = (
+            store.stream_clean(run_id, batch_size=4096)
+            if kind == "clean"
+            else store.stream_review(run_id, batch_size=4096)
+        )
+        with stream_ctx as (stream_headers, batches):
+            if suffix == ".xlsx":
+                _xlsx(path, stream_headers, batches, batched=True)
+            else:
+                def _iter_rows():
+                    for batch in batches:
+                        yield from batch
+
+                write_csv_rows(path, stream_headers, _iter_rows())
 
     output = atomic_output(destination, write, overwrite=overwrite)
     from dataflow.storage.lineage import record_export
@@ -194,16 +202,27 @@ def export_query(project, result, destination, *, overwrite=False):
         if suffix == ".xlsx":
             _xlsx(path, result.columns, result.rows)
         elif suffix == ".csv":
-            with path.open("w", encoding="utf-8-sig", newline="") as stream:
-                writer = csv.writer(stream)
-                writer.writerow(result.columns)
-                writer.writerows(result.rows)
+            write_csv_rows(path, result.columns, result.rows)
         else:
             import duckdb
 
             validate_parquet_headers(result.columns)
-            with duckdb.connect(":memory:") as db:
-                fields = ",".join(f"{quote(c)} {safe_sql_type(t)}" for c, t in zip(result.columns, result.types, strict=True))
+            with duckdb.connect(
+                ":memory:",
+                config={
+                    "allow_unsigned_extensions": "false",
+                    "autoinstall_known_extensions": "false",
+                    "autoload_known_extensions": "false",
+                    "memory_limit": "256MB",
+                    "threads": "2",
+                    "max_temp_directory_size": "0B",
+                },
+            ) as db:
+                db.execute("SET lock_configuration=true")
+                fields = ",".join(
+                    f"{quote(c)} {safe_sql_type(t)}"
+                    for c, t in zip(result.columns, result.types, strict=True)
+                )
                 db.execute(f"CREATE TABLE query_result ({fields})")
                 _insert_rows(db, "query_result", result.rows, len(result.columns), lambda: None)
                 db.execute("COPY query_result TO ? (FORMAT PARQUET)", [str(path)])

@@ -1,5 +1,7 @@
+# DataFlow Windows desktop locked dependencies (Python 3.12-3.14, 64-bit)
 altgraph==0.17.5
 colorama==0.4.6
+defusedxml==0.7.1
 duckdb==2.0.1
 et_xmlfile==2.0.0
 iniconfig==2.3.1

@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 from dataflow.engine.readers import ReaderError, ReadOptions, fingerprint, open_dataset
+from dataflow.storage.db_utils import sqlite_table_exists
 from dataflow.storage.metadata import _connect, _now
 from dataflow.storage.sources import SourceStore, stored_source_path
 
@@ -33,14 +34,16 @@ def record_join(db, project, output, result, left, right):
 
 
 def _exists(db, table):
-    return bool(db.execute("SELECT 1 FROM sqlite_master WHERE name=?", (table,)).fetchone())
+    return sqlite_table_exists(db, table)
 
 
 def _legacy_join(project, source, row):
     path = project.workspace / source["path"]
-    if path.resolve().parent != (project.workspace / "joins").resolve():
+    if path.is_symlink() or path.resolve().parent != (project.workspace / "joins").resolve():
         return None
     manifest = path.with_suffix(".json")
+    if manifest.is_symlink():
+        return None
     try:
         if fingerprint(path) != source["fingerprint"]:
             return None
@@ -205,5 +208,6 @@ def resolve_origins(project, source, row_number):
 def record_export(store, run_id, kind, path):
     with store.connect(write=True) as db:
         db.execute(
-            "INSERT INTO lineage_exports VALUES (?,?,?,?)", [run_id, kind, str(Path(path)), _now()]
+            "INSERT INTO lineage_exports VALUES (?,?,?,?)",
+            [run_id, kind, stored_source_path(store.project.workspace, Path(path).resolve()), _now()],
         )

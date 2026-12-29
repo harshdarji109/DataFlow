@@ -1,8 +1,18 @@
 """Versioned no-code ordered pipeline editor and run entry point."""
 
 from dataclasses import replace
+from itertools import pairwise
 
-from PySide6.QtWidgets import QCheckBox, QComboBox, QHBoxLayout, QLineEdit, QVBoxLayout
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QHBoxLayout,
+    QLineEdit,
+    QMessageBox,
+    QVBoxLayout,
+)
 
 from dataflow.engine.dataset import Dataset
 from dataflow.engine.demo import attendance_steps, sales_steps
@@ -129,7 +139,53 @@ class PipelinePage(DataPage):
         self.name.textChanged.connect(self._changed)
         self.follow_source.toggled.connect(self._changed)
         self.table.itemSelectionChanged.connect(self.update_controls)
+
+        tab_chain = (
+            self.saved,
+            self.name,
+            self.source,
+            self.follow_source,
+            self.new,
+            self.template,
+            self.load_template,
+            self.graph_button,
+            self.linear_button,
+            self.table,
+            self.preview,
+            self.run,
+            self.save,
+        )
+        for first, second in pairwise(tab_chain):
+            self.setTabOrder(first, second)
+
+        save_shortcut = QShortcut(QKeySequence("Ctrl+S"), self)
+        save_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        save_shortcut.activated.connect(self._shortcut_save)
+        run_shortcut = QShortcut(QKeySequence("Ctrl+Return"), self)
+        run_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        run_shortcut.activated.connect(self._shortcut_run)
+
         self.set_project(None)
+
+    def _shortcut_save(self):
+        if self.save.isEnabled():
+            self._save()
+
+    def _shortcut_run(self):
+        if self.run.isEnabled():
+            self._run()
+
+    def _confirm_discard(self):
+        if self.loading or not self.dirty or not self.steps:
+            return True
+        answer = QMessageBox.question(
+            self,
+            "Unsaved pipeline changes",
+            "Discard unsaved pipeline changes?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        return answer == QMessageBox.StandardButton.Yes
 
     def set_project(self, project):
         if self.project and project and self.project.project_id == project.project_id:
@@ -175,7 +231,7 @@ class PipelinePage(DataPage):
         self._validate()
         self.update_controls()
 
-    def _new(self):
+    def _reset(self, *, dirty=True):
         self.loading = True
         self.version = None
         self.steps = []
@@ -185,11 +241,16 @@ class PipelinePage(DataPage):
         self.follow_source.setChecked(False)
         self.saved.setCurrentIndex(0)
         self.loading = False
-        self.dirty = True
+        self.dirty = dirty
         self._render()
 
+    def _new(self):
+        if not self._confirm_discard():
+            return
+        self._reset(dirty=True)
+
     def load_quality_draft(self, source_id, steps):
-        self._new()
+        self._reset(dirty=False)
         self.loading = True
         self.source.setCurrentIndex(self.source.findData(source_id))
         self.name.setText("Quality assistant draft")
@@ -201,9 +262,16 @@ class PipelinePage(DataPage):
     def _load_version(self):
         if self.loading:
             return
+        if not self._confirm_discard():
+            self.saved.blockSignals(True)
+            self.saved.setCurrentIndex(
+                max(0, self.saved.findData(self.version.version_id if self.version else None))
+            )
+            self.saved.blockSignals(False)
+            return
         v = next((v for v in self.versions if v.version_id == self.saved.currentData()), None)
         if v is None:
-            self._new()
+            self._reset(dirty=True)
             return
         self.loading = True
         self.version = v
@@ -238,6 +306,8 @@ class PipelinePage(DataPage):
         return validate_pipeline(Dataset.from_rows(source.columns, []), self._ordered()[:index])[1]
 
     def _template(self):
+        if not self._confirm_discard():
+            return
         self.graph_mode = False
         self.positions = {}
         self.steps = sales_steps() if self.template.currentIndex() == 0 else attendance_steps()
@@ -253,14 +323,17 @@ class PipelinePage(DataPage):
             self.notice.setText(str(exc))
             return
         dialog = StepDialog(columns, step, self)
-        if dialog.exec() and dialog.result_step:
-            if step is None:
-                deps = (self.steps[-1].step_id,) if self.graph_mode and self.steps else ()
-                self.steps.append(replace(dialog.result_step, depends_on=deps))
-            else:
-                self.steps[index] = replace(dialog.result_step, depends_on=step.depends_on)
-            self.dirty = True
-            self._render(index)
+        try:
+            if dialog.exec() and dialog.result_step:
+                if step is None:
+                    deps = (self.steps[-1].step_id,) if self.graph_mode and self.steps else ()
+                    self.steps.append(replace(dialog.result_step, depends_on=deps))
+                else:
+                    self.steps[index] = replace(dialog.result_step, depends_on=step.depends_on)
+                self.dirty = True
+                self._render(index)
+        finally:
+            dialog.deleteLater()
 
     def _add(self):
         self._dialog(len(self.steps))
@@ -312,12 +385,15 @@ class PipelinePage(DataPage):
         if not source:
             return
         dialog = GraphEditor(source.columns, self._ordered(), self.positions, self)
-        if dialog.exec():
-            self.steps = dialog.steps
-            self.positions = dialog.positions
-            self.graph_mode = True
-            self.dirty = True
-            self._render()
+        try:
+            if dialog.exec():
+                self.steps = dialog.steps
+                self.positions = dialog.positions
+                self.graph_mode = True
+                self.dirty = True
+                self._render()
+        finally:
+            dialog.deleteLater()
 
     def _linear(self):
         self.graph_mode = False

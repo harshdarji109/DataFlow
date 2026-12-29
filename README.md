@@ -53,7 +53,7 @@ scheduling, exports, and recovery.
 
 ## Develop and test
 
-Use 64-bit Python 3.13 on Windows. Double-click `Setup-DataFlow.cmd` to prepare the
+Use 64-bit Python 3.12–3.14 on Windows. Double-click `Setup-DataFlow.cmd` to prepare the
 virtual environment, install pinned dependencies, run checks, and open the app.
 Setup uses WinGet if Python is missing. Installing missing dependencies requires
 internet access.

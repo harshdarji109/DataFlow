@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from dataflow.engine.dataset import Dataset
 from dataflow.engine.pipeline import PipelineError, Step, validate_pipeline
-from dataflow.engine.profiling import profile_dataset
+from dataflow.engine.profiling import profile_records
 from dataflow.engine.readers import ReaderError, fingerprint, open_dataset
 from dataflow.storage.metadata import _connect
 from dataflow.storage.pipelines import PipelineStore
@@ -102,12 +102,14 @@ def mapped_steps(steps, columns, mapping):
 
 def inspect_schema(project, source, path=None, options=None):
     path, options = Path(path or source.path).resolve(), options or source.options
+    st_before = path.stat()
+    sig_before = (st_before.st_size, st_before.st_mtime_ns)
     before = fingerprint(path)
-    with open_dataset(path, options) as (columns, _):
-        pass
-    overrides = {k: v for k, v in source.overrides.items() if k in columns}
-    profile = profile_dataset(path, options, overrides)
-    if fingerprint(path) != before:
+    with open_dataset(path, options) as (columns, records):
+        overrides = {k: v for k, v in source.overrides.items() if k in columns}
+        profile = profile_records(columns, records, overrides)
+    st_after = path.stat()
+    if (st_after.st_size, st_after.st_mtime_ns) != sig_before and fingerprint(path) != before:
         raise ReaderError("Candidate file changed during schema inspection.")
     candidate = replace(
         source, path=path, options=options, fingerprint=before, columns=columns, overrides=overrides
@@ -235,28 +237,30 @@ def save_candidate(project, report):
 
 
 def save_mapped_version(project, version_id, source, mapping):
-    store = PipelineStore(project)
-    version = next(
-        (
-            v
-            for v in store.list_versions()
-            if v.version_id == version_id and v.source_id == source.source_id
-        ),
-        None,
-    )
-    if version is None:
-        raise ReaderError("Select an affected saved pipeline version.")
-    current = next(
-        (s for s in SourceStore(project).list_sources() if s.source_id == source.source_id), None
-    )
-    if current != source or fingerprint(source.path) != source.fingerprint:
-        raise ReaderError("Save the verified candidate source first.")
-    steps = mapped_steps(version.steps, source.columns, mapping)
-    return store.save(
-        version.name,
-        source.source_id,
-        steps,
-        pipeline_id=version.pipeline_id,
-        positions=version.positions,
-        follow_source=version.source_revision is None,
-    )
+    with execution_lease(project):
+        store = PipelineStore(project)
+        version = next(
+            (
+                v
+                for v in store.list_versions()
+                if v.version_id == version_id and v.source_id == source.source_id
+            ),
+            None,
+        )
+        if version is None:
+            raise ReaderError("Select an affected saved pipeline version.")
+        current = next(
+            (s for s in SourceStore(project).list_sources() if s.source_id == source.source_id),
+            None,
+        )
+        if current != source or fingerprint(source.path) != source.fingerprint:
+            raise ReaderError("Save the verified candidate source first.")
+        steps = mapped_steps(version.steps, source.columns, mapping)
+        return store.save(
+            version.name,
+            source.source_id,
+            steps,
+            pipeline_id=version.pipeline_id,
+            positions=version.positions,
+            follow_source=version.source_revision is None,
+        )

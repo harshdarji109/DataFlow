@@ -1,1 +1,1 @@
-"""Export and reporting features, to be implemented in later phases."""
+"""Export and reporting features for DataFlow v0.32.0."""

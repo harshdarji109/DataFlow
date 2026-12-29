@@ -4,15 +4,83 @@ import json
 import re
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
-from datetime import date
-from decimal import Decimal
+from datetime import date, datetime
+from decimal import Decimal, localcontext
 from itertools import islice
 from uuid import uuid4
 
+import duckdb
+
 from dataflow.engine.pipeline import PipelineCancelled
 from dataflow.engine.rules.common import missing
+from dataflow.storage.db_utils import duckdb_table_exists, ensure_duckdb_migrations
 from dataflow.storage.metadata import ProjectError, _connect, _now
 from dataflow.storage.sources import SourceStore, stored_source_path
+
+REVIEW_HEADERS = (
+    "Source row",
+    "Step",
+    "Code",
+    "Reason",
+    "Excluded",
+    "Column",
+    "Related row",
+    "Original values",
+    "Working values",
+)
+
+_DUCKDB_INDEX_STATEMENTS = (
+    ("run_logs", "CREATE INDEX IF NOT EXISTS idx_run_logs_run_ord ON run_logs(run_id, ordinal)"),
+    (
+        "review_events",
+        "CREATE INDEX IF NOT EXISTS idx_review_events_run_ord ON review_events(run_id, ordinal)",
+    ),
+    (
+        "row_outcomes",
+        "CREATE INDEX IF NOT EXISTS idx_row_outcomes_run_row ON row_outcomes(run_id, source_row)",
+    ),
+    (
+        "quality_columns",
+        "CREATE INDEX IF NOT EXISTS idx_quality_columns_run_ord ON quality_columns(run_id, ordinal)",
+    ),
+    (
+        "field_changes",
+        "CREATE INDEX IF NOT EXISTS idx_field_changes_run_ord ON field_changes(run_id, ordinal)",
+    ),
+    (
+        "lineage_exports",
+        "CREATE INDEX IF NOT EXISTS idx_lineage_exports_run ON lineage_exports(run_id)",
+    ),
+)
+
+
+def _ensure_duckdb_indexes(db):
+    for table, statement in _DUCKDB_INDEX_STATEMENTS:
+        if duckdb_table_exists(db, table):
+            db.execute(statement)
+
+
+DUCKDB_MIGRATIONS = (("0001_duckdb_indexes", _ensure_duckdb_indexes),)
+
+_NUMERIC_SQL_TYPES = frozenset(
+    {
+        "TINYINT",
+        "SMALLINT",
+        "INTEGER",
+        "BIGINT",
+        "HUGEINT",
+        "UTINYINT",
+        "USMALLINT",
+        "UINTEGER",
+        "UBIGINT",
+        "UHUGEINT",
+    }
+)
+
+
+def _is_numeric_sql_type(sql_type):
+    upper = str(sql_type).upper()
+    return upper.startswith("DECIMAL(") or upper in _NUMERIC_SQL_TYPES
 
 
 def _json(value):
@@ -31,14 +99,15 @@ def _table(run_id):
 
 def _type(values):
     present = [v for v in values if v is not None]
-    if present and all(isinstance(v, date) for v in present):
+    if present and all(isinstance(v, date) and not isinstance(v, datetime) for v in present):
         return "DATE"
     if present and all(isinstance(v, (int, Decimal)) and not isinstance(v, bool) for v in present):
-        nums = [Decimal(v) for v in present]
-        scale = max(0, max(-v.as_tuple().exponent for v in nums))
-        whole = max(1, max(v.adjusted() + 1 for v in nums))
-        if scale + whole <= 38:
-            return f"DECIMAL({max(1, scale + whole)},{scale})"
+        nums = [v if isinstance(v, Decimal) else Decimal(v) for v in present]
+        if all(v.is_finite() for v in nums):
+            scale = max(0, max(-v.as_tuple().exponent for v in nums))
+            whole = max(1, max(v.adjusted() + 1 for v in nums))
+            if scale + whole <= 38:
+                return f"DECIMAL({max(1, scale + whole)},{scale})"
     return "VARCHAR"
 
 
@@ -79,56 +148,79 @@ class AnalyticsStore:
         self.project = project
         self.path = project.workspace / "analytics.duckdb"
 
+    def _cleanup_new_db(self):
+        self.path.unlink(missing_ok=True)
+        self.path.with_name(self.path.name + ".wal").unlink(missing_ok=True)
+        self.path.with_name(self.path.name + ".tmp").unlink(missing_ok=True)
+
     @contextmanager
     def connect(self, *, write=False):
-        import duckdb
-
         with _connect(self.project.database_path, mode="ro") as db:
             SourceStore(self.project)._verify(db, write=write)
         exists = self.path.exists()
         if not write and not exists:
             raise ProjectError("No analytical runs exist in this project.")
-        db = duckdb.connect(str(self.path))
         try:
+            db = duckdb.connect(str(self.path), read_only=not write)
+        except duckdb.Error as exc:
             if write and not exists:
-                db.execute(
-                    "CREATE TABLE IF NOT EXISTS dataflow_identity (project_id VARCHAR PRIMARY KEY)"
-                )
-                db.execute(
-                    "INSERT INTO dataflow_identity SELECT ? WHERE NOT EXISTS (SELECT 1 FROM dataflow_identity)",
-                    [self.project.project_id],
-                )
-            if not db.execute(
-                "SELECT 1 FROM information_schema.tables WHERE table_name='dataflow_identity'"
-            ).fetchone():
-                raise ProjectError("Existing analytics file is not a DataFlow database.")
-            identity = db.execute("SELECT project_id FROM dataflow_identity").fetchall()
-            if identity != [(self.project.project_id,)]:
-                raise ProjectError("Analytics database belongs to a different project.")
-            if write:
-                db.execute("""CREATE TABLE IF NOT EXISTS runs (run_id VARCHAR PRIMARY KEY, name VARCHAR,
-                    version_no INTEGER, status VARCHAR, started_at VARCHAR, ended_at VARCHAR,
-                    source VARCHAR, input_count BIGINT, accepted BIGINT, excluded BIGINT, flagged BIGINT,
-                    error VARCHAR, columns_json VARCHAR, types_json VARCHAR, version_json VARCHAR, source_json VARCHAR)""")
-                db.execute("""CREATE TABLE IF NOT EXISTS run_logs (run_id VARCHAR, ordinal INTEGER, step_id VARCHAR,
-                    operation VARCHAR, status VARCHAR, rows_in BIGINT, rows_out BIGINT, excluded BIGINT,
-                    flagged BIGINT, filtered BIGINT, elapsed_ms DOUBLE, notes VARCHAR)""")
-                db.execute("""CREATE TABLE IF NOT EXISTS review_events (run_id VARCHAR, ordinal BIGINT,
-                    source_row BIGINT, step_id VARCHAR, code VARCHAR, reason VARCHAR, excluded BOOLEAN,
-                    column_name VARCHAR, related_row BIGINT, original_json VARCHAR, working_json VARCHAR)""")
-                db.execute("""CREATE TABLE IF NOT EXISTS row_outcomes (run_id VARCHAR, source_row BIGINT,
-                    status VARCHAR, flagged BOOLEAN, excluded_step VARCHAR)""")
-                db.execute("""CREATE TABLE IF NOT EXISTS quality_columns (run_id VARCHAR, ordinal INTEGER,
-                    column_name VARCHAR, storage_type VARCHAR, missing BIGINT, distinct_values BIGINT)""")
-                db.execute("CREATE TABLE IF NOT EXISTS quality_scores (run_id VARCHAR PRIMARY KEY, comparison_json VARCHAR)")
-                db.execute("CREATE TABLE IF NOT EXISTS lineage_runs (run_id VARCHAR PRIMARY KEY)")
-                db.execute("""CREATE TABLE IF NOT EXISTS field_changes (run_id VARCHAR, ordinal BIGINT,
-                    source_row BIGINT, step_id VARCHAR, kind VARCHAR, column_name VARCHAR,
-                    inputs_json VARCHAR, before_json VARCHAR, after_json VARCHAR)""")
-                db.execute("CREATE TABLE IF NOT EXISTS lineage_exports (run_id VARCHAR, kind VARCHAR, path VARCHAR, created_at VARCHAR)")
+                self._cleanup_new_db()
+            raise ProjectError(f"Could not open analytics database: {exc}") from exc
+        initialized = False
+        try:
+            try:
+                if write and not exists:
+                    db.execute(
+                        "CREATE TABLE IF NOT EXISTS dataflow_identity (project_id VARCHAR PRIMARY KEY)"
+                    )
+                    db.execute(
+                        "INSERT INTO dataflow_identity SELECT ? WHERE NOT EXISTS (SELECT 1 FROM dataflow_identity)",
+                        [self.project.project_id],
+                    )
+                if not duckdb_table_exists(db, "dataflow_identity"):
+                    raise ProjectError("Existing analytics file is not a DataFlow database.")
+                identity = db.execute("SELECT project_id FROM dataflow_identity").fetchall()
+                if identity != [(self.project.project_id,)]:
+                    raise ProjectError("Analytics database belongs to a different project.")
+                if write:
+                    db.execute("""CREATE TABLE IF NOT EXISTS runs (run_id VARCHAR PRIMARY KEY, name VARCHAR,
+                        version_no INTEGER, status VARCHAR, started_at VARCHAR, ended_at VARCHAR,
+                        source VARCHAR, input_count BIGINT, accepted BIGINT, excluded BIGINT, flagged BIGINT,
+                        error VARCHAR, columns_json VARCHAR, types_json VARCHAR, version_json VARCHAR, source_json VARCHAR)""")
+                    db.execute("""CREATE TABLE IF NOT EXISTS run_logs (run_id VARCHAR, ordinal INTEGER, step_id VARCHAR,
+                        operation VARCHAR, status VARCHAR, rows_in BIGINT, rows_out BIGINT, excluded BIGINT,
+                        flagged BIGINT, filtered BIGINT, elapsed_ms DOUBLE, notes VARCHAR)""")
+                    db.execute("""CREATE TABLE IF NOT EXISTS review_events (run_id VARCHAR, ordinal BIGINT,
+                        source_row BIGINT, step_id VARCHAR, code VARCHAR, reason VARCHAR, excluded BOOLEAN,
+                        column_name VARCHAR, related_row BIGINT, original_json VARCHAR, working_json VARCHAR)""")
+                    db.execute("""CREATE TABLE IF NOT EXISTS row_outcomes (run_id VARCHAR, source_row BIGINT,
+                        status VARCHAR, flagged BOOLEAN, excluded_step VARCHAR)""")
+                    db.execute("""CREATE TABLE IF NOT EXISTS quality_columns (run_id VARCHAR, ordinal INTEGER,
+                        column_name VARCHAR, storage_type VARCHAR, missing BIGINT, distinct_values BIGINT)""")
+                    db.execute("CREATE TABLE IF NOT EXISTS quality_scores (run_id VARCHAR PRIMARY KEY, comparison_json VARCHAR)")
+                    db.execute("CREATE TABLE IF NOT EXISTS lineage_runs (run_id VARCHAR PRIMARY KEY)")
+                    db.execute("""CREATE TABLE IF NOT EXISTS field_changes (run_id VARCHAR, ordinal BIGINT,
+                        source_row BIGINT, step_id VARCHAR, kind VARCHAR, column_name VARCHAR,
+                        inputs_json VARCHAR, before_json VARCHAR, after_json VARCHAR)""")
+                    db.execute("CREATE TABLE IF NOT EXISTS lineage_exports (run_id VARCHAR, kind VARCHAR, path VARCHAR, created_at VARCHAR)")
+                    ensure_duckdb_migrations(db, DUCKDB_MIGRATIONS)
+                    _ensure_duckdb_indexes(db)
+                initialized = True
+            except duckdb.Error as exc:
+                raise ProjectError(f"Could not read analytics database: {exc}") from exc
             yield db
         finally:
             db.close()
+            if write and not exists and not initialized:
+                self._cleanup_new_db()
+
+    @contextmanager
+    def _session(self, db=None):
+        if db is not None:
+            yield db
+        else:
+            with self.connect() as conn:
+                yield conn
 
     def start(self, version, source):
         run_id = uuid4().hex
@@ -307,8 +399,8 @@ class AnalyticsStore:
             )
         return count
 
-    def list_runs(self, *, status=None, limit=None):
-        if not self.path.exists():
+    def list_runs(self, *, status=None, limit=None, db=None):
+        if db is None and not self.path.exists():
             return []
         query = """SELECT run_id,name,version_no,status,started_at,ended_at,source,input_count,
             accepted,excluded,flagged,error,columns_json,types_json FROM runs"""
@@ -320,53 +412,54 @@ class AnalyticsStore:
         if limit is not None:
             query += " LIMIT ?"
             params.append(limit)
-        with self.connect() as db:
-            rows = db.execute(query, params).fetchall()
+        with self._session(db) as conn:
+            rows = conn.execute(query, params).fetchall()
         return [Run(*r[:12], tuple(json.loads(r[12])), tuple(json.loads(r[13]))) for r in rows]
 
-    def get(self, run_id):
-        run = next((r for r in self.list_runs() if r.run_id == run_id), None)
-        if not run:
+    def get(self, run_id, db=None):
+        query = """SELECT run_id,name,version_no,status,started_at,ended_at,source,input_count,
+            accepted,excluded,flagged,error,columns_json,types_json FROM runs WHERE run_id=?"""
+        with self._session(db) as conn:
+            row = conn.execute(query, [run_id]).fetchone()
+        if row is None:
             raise ProjectError("Run does not exist in this project.")
-        return run
+        return Run(*row[:12], tuple(json.loads(row[12])), tuple(json.loads(row[13])))
 
-    def logs(self, run_id):
-        with self.connect() as db:
-            return db.execute(
+    def logs(self, run_id, db=None):
+        with self._session(db) as conn:
+            return conn.execute(
                 """SELECT step_id,operation,status,rows_in,rows_out,excluded,flagged,filtered,elapsed_ms,notes
                 FROM run_logs WHERE run_id=? ORDER BY ordinal""",
                 [run_id],
             ).fetchall()
 
-    def quality(self, run_id):
-        with self.connect() as db:
-            if not db.execute(
-                "SELECT 1 FROM information_schema.tables WHERE table_name='quality_columns'"
-            ).fetchone():
+    def quality(self, run_id, db=None):
+        with self._session(db) as conn:
+            if not duckdb_table_exists(conn, "quality_columns"):
                 return []
-            return db.execute(
+            return conn.execute(
                 "SELECT column_name,storage_type,missing,distinct_values FROM quality_columns WHERE run_id=? ORDER BY ordinal",
                 [run_id],
             ).fetchall()
 
-    def quality_scores(self, run_id):
-        with self.connect() as db:
-            if not db.execute("SELECT 1 FROM information_schema.tables WHERE table_name='quality_scores'").fetchone():
+    def quality_scores(self, run_id, db=None):
+        with self._session(db) as conn:
+            if not duckdb_table_exists(conn, "quality_scores"):
                 return None
-            row = db.execute("SELECT comparison_json FROM quality_scores WHERE run_id=?", [run_id]).fetchone()
+            row = conn.execute("SELECT comparison_json FROM quality_scores WHERE run_id=?", [run_id]).fetchone()
             return json.loads(row[0]) if row else None
 
-    def review_codes(self, run_id):
-        with self.connect() as db:
+    def review_codes(self, run_id, db=None):
+        with self._session(db) as conn:
             return [
                 row[0]
-                for row in db.execute(
+                for row in conn.execute(
                     "SELECT DISTINCT code FROM review_events WHERE run_id=? ORDER BY code", [run_id]
                 ).fetchall()
             ]
 
-    def review(self, run_id, limit=None, *, code=None):
-        with self.connect() as db:
+    def review(self, run_id, limit=None, *, code=None, db=None):
+        with self._session(db) as conn:
             sql = """SELECT source_row,step_id,code,reason,excluded,column_name,related_row,original_json,working_json
                 FROM review_events WHERE run_id=?"""
             params = [run_id]
@@ -377,7 +470,49 @@ class AnalyticsStore:
             if limit is not None:
                 sql += " LIMIT ?"
                 params.append(limit)
-            return db.execute(sql, params).fetchall()
+            return conn.execute(sql, params).fetchall()
+
+    @contextmanager
+    def stream_clean(self, run_id, batch_size=4096):
+        size = max(1, int(batch_size))
+        with self.connect() as db:
+            run = self.get(run_id, db=db)
+            cursor = db.execute(self.clean_query(run))
+
+            def batches():
+                while batch := cursor.fetchmany(size):
+                    yield batch
+
+            yield run.columns, batches()
+
+    @contextmanager
+    def stream_review(self, run_id, batch_size=4096, *, code=None):
+        size = max(1, int(batch_size))
+        with self.connect() as db:
+            sql = """SELECT source_row,step_id,code,reason,excluded,column_name,related_row,original_json,working_json
+                FROM review_events WHERE run_id=?"""
+            params = [run_id]
+            if code is not None:
+                sql += " AND code=?"
+                params.append(code)
+            sql += " ORDER BY ordinal"
+            cursor = db.execute(sql, params)
+
+            def batches():
+                while batch := cursor.fetchmany(size):
+                    yield batch
+
+            yield REVIEW_HEADERS, batches()
+
+    def iter_clean(self, run_id, batch_size=4096):
+        with self.stream_clean(run_id, batch_size=batch_size) as (_, batches):
+            for batch in batches:
+                yield from batch
+
+    def iter_review(self, run_id, batch_size=4096, *, code=None):
+        with self.stream_review(run_id, batch_size=batch_size, code=code) as (_, batches):
+            for batch in batches:
+                yield from batch
 
     def clean_query(self, run):
         if run.status != "completed":
@@ -405,11 +540,22 @@ class AnalyticsStore:
     def summarize(self, run, *, group, measure, operation, filter_column, filter_value):
         from dataflow.engine.analysis import summarize
 
+        if operation not in ("count", "sum", "average", "min", "max"):
+            raise ProjectError("Unsupported aggregation.")
+        if any(c is not None and c not in run.columns for c in (group, measure, filter_column)):
+            raise ProjectError("Choose columns from the completed run.")
+        if operation != "count" and measure is None:
+            raise ProjectError("Select a numeric measure.")
+
         table = _table(run.run_id)
         clause, params = "", []
         if filter_column is not None:
-            clause = f" WHERE c{run.columns.index(filter_column)} IS NOT DISTINCT FROM ?"
-            params = [filter_value]
+            fi = run.columns.index(filter_column)
+            if filter_value is None:
+                clause = f" WHERE c{fi} IS NULL"
+            else:
+                clause = f" WHERE CAST(c{fi} AS VARCHAR) IS NOT DISTINCT FROM ?"
+                params = [str(filter_value)]
         group_sql = f"c{run.columns.index(group)}" if group is not None else None
         with self.connect() as db:
             if operation == "count":
@@ -422,8 +568,74 @@ class AnalyticsStore:
                 ).fetchall()
                 count = sum(value for _, value in groups)
                 return count, 0, count, groups
-            if measure is None:
-                raise ProjectError("Select a numeric measure.")
+
+            m_idx = run.columns.index(measure)
+            m_type = run.types[m_idx] if m_idx < len(run.types) else "VARCHAR"
+            if _is_numeric_sql_type(m_type):
+                m_col = f"c{m_idx}"
+                agg_fn = "SUM" if operation in ("sum", "average") else operation.upper()
+                try:
+                    if group_sql is None:
+                        matched, non_null, agg_val = db.execute(
+                            f"SELECT COUNT(*), COUNT({m_col}), {agg_fn}({m_col}) FROM {table}{clause}",
+                            params,
+                        ).fetchone()
+                        if matched == 0:
+                            return 0, 0, None, []
+                        skipped = matched - non_null
+                        if non_null == 0:
+                            total = None
+                        elif operation == "average":
+                            with localcontext() as ctx:
+                                ctx.prec = 38
+                                total = Decimal(agg_val) / non_null
+                        else:
+                            total = Decimal(agg_val)
+                        return matched, skipped, total, [("All rows", total)]
+
+                    rows = db.execute(
+                        f"SELECT {group_sql}, COUNT(*), COUNT({m_col}), {agg_fn}({m_col}) "
+                        f"FROM {table}{clause} GROUP BY {group_sql}",
+                        params,
+                    ).fetchall()
+                    matched = sum(r[1] for r in rows)
+                    non_null_total = sum(r[2] for r in rows)
+                    skipped = matched - non_null_total
+                    if operation == "average":
+                        with localcontext() as ctx:
+                            ctx.prec = 700
+                            overall_sum = sum(
+                                (Decimal(r[3]) for r in rows if r[3] is not None), Decimal(0)
+                            )
+                        with localcontext() as ctx:
+                            ctx.prec = 38
+                            total = (overall_sum / non_null_total) if non_null_total else None
+                            result = [
+                                (r[0], (Decimal(r[3]) / r[2]) if r[2] else None) for r in rows
+                            ]
+                    else:
+                        result = [
+                            (r[0], Decimal(r[3]) if r[3] is not None else None) for r in rows
+                        ]
+                        non_null_vals = [v for _, v in result if v is not None]
+                        if not non_null_vals:
+                            total = None
+                        elif operation == "sum":
+                            with localcontext() as ctx:
+                                ctx.prec = 700
+                                total = sum(non_null_vals, Decimal(0))
+                        elif operation == "min":
+                            total = min(non_null_vals)
+                        else:
+                            total = max(non_null_vals)
+                    result.sort(
+                        key=lambda item: (item[1] is not None, item[1] if item[1] is not None else 0),
+                        reverse=True,
+                    )
+                    return matched, skipped, total, result
+                except duckdb.Error:
+                    pass
+
             columns = tuple(dict.fromkeys(c for c in (group, measure) if c is not None))
             select = ",".join(f"c{run.columns.index(c)}" for c in columns)
             cursor = db.execute(f"SELECT {select} FROM {table}{clause} ORDER BY source_row", params)

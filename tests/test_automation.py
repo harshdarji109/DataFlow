@@ -164,7 +164,8 @@ def test_headless_worker_schedule_and_report(setup, tmp_path):
     assert len(list((project.workspace / "scheduled-reports").glob("*.html"))) == 1
 
 
-def test_automation_ui(qtbot, setup, tmp_path):
+def test_automation_ui(qtbot, setup, tmp_path, monkeypatch):
+    from dataflow.ui import schedule_page
     from dataflow.ui.main_window import MainWindow
 
     project, source, version = setup
@@ -178,6 +179,7 @@ def test_automation_ui(qtbot, setup, tmp_path):
     page.trigger_source.setCurrentIndex(page.trigger_source.findData(source.source_id))
     path = tmp_path / "input.csv"
     page.trigger_path.setText(str(path))
+    page.stable.setValue(2)
     page.trigger_add.click()
     assert TriggerStore(project).list()
     page.trigger_selection.setCurrentIndex(1)
@@ -186,10 +188,19 @@ def test_automation_ui(qtbot, setup, tmp_path):
     page.trigger_enable.click()
     assert TriggerStore(project).list()[0].enabled
     path.write_text("ID,Name\n3,Automated\n", encoding="utf-8")
-    # The settings saved above use a five-second stability interval.
+    base_now = datetime.now(UTC)
+
+    class _StepDatetime(datetime):
+        current = base_now
+
+        @classmethod
+        def now(cls, tz=None):
+            return cls.current if tz is None else cls.current.astimezone(tz)
+
+    monkeypatch.setattr(schedule_page, "datetime", _StepDatetime)
     page.poll()
     qtbot.waitUntil(lambda: not page.busy, timeout=10000)
-    qtbot.wait(5100)
+    _StepDatetime.current = base_now + timedelta(seconds=3)
     page.poll()
     qtbot.waitUntil(lambda: not page.busy, timeout=15000)
     assert TriggerStore(project).history()[0]["status"] == "completed"
@@ -255,3 +266,211 @@ def test_bad_revision_is_recorded_once_and_fixed_revision_runs(setup, tmp_path):
     assert execute_due(project, now + timedelta(seconds=7)) is None
     assert execute_due(project, now + timedelta(seconds=10))[0] == "completed"
     assert len(store.history()) == 2
+
+
+def test_poll_projects_isolates_eligible_failure(tmp_path):
+    from dataflow.engine.scheduler import poll_projects
+
+    catalog = ProjectStore(tmp_path / "catalog.sqlite")
+    broken = catalog.create_project("Alpha Broken", "", tmp_path / "p1")
+    good = catalog.create_project("Zeta Good", "", tmp_path / "p2")
+    src_path = good.workspace / "in.csv"
+    src_path.write_text("ID,Name\n1,OK\n", encoding="utf-8")
+    src = SourceStore(good).save(src_path, ReadOptions(), fingerprint(src_path), ("ID", "Name"))
+    version = PipelineStore(good).save(
+        "Good pipe",
+        src.source_id,
+        [Step("trim", "transformation", {"mode": "text", "columns": ["Name"], "operation": "trim"})],
+    )
+    now = datetime.now(UTC)
+    ScheduleStore(good).save(version.version_id, now)
+    # Corrupt the first project's SQLite file after listing so eligible() raises on broken.
+    projects = catalog.list_projects()
+    broken.database_path.write_bytes(b"corrupted sqlite database bytes")
+    outcome = poll_projects(projects, now)
+    assert outcome is not None
+    assert outcome[0] == "Zeta Good"
+    assert outcome[1][0] == "completed"
+
+
+def test_trigger_blocks_all_managed_workspace_paths_on_save_and_scan(setup):
+    import sqlite3
+    from contextlib import closing
+    from dataclasses import asdict
+    from uuid import uuid4
+
+    from dataflow.storage.metadata import ProjectError
+
+    project, source, version = setup
+    store = TriggerStore(project)
+    managed_folders = (
+        "restored",
+        "workflows",
+        "database",
+        "revisions",
+        "scheduled-reports",
+        "trigger-inputs",
+        "joins",
+        "imports",
+    )
+    blocked_targets = [(project.workspace, True)]
+    for folder_name in managed_folders:
+        folder = project.workspace / folder_name
+        folder.mkdir(exist_ok=True)
+        blocked_targets.append((folder, True))
+        file_target = folder / "blocked.csv"
+        file_target.write_text("ID,Name\n1,Bad\n", encoding="utf-8")
+        blocked_targets.append((file_target, False))
+
+    for special_name in ("analytics.duckdb", ".execution.lock"):
+        special = project.workspace / special_name
+        special.write_text("ID,Name\n1,Bad\n", encoding="utf-8")
+        blocked_targets.append((special, False))
+    blocked_targets.append((project.database_path, False))
+
+    for target, is_folder in blocked_targets:
+        with pytest.raises(ProjectError):
+            store.save(
+                FileTrigger(
+                    version.version_id,
+                    source.source_id,
+                    str(target),
+                    folder=is_folder,
+                    pattern="*.csv",
+                    stable_seconds=2,
+                )
+            )
+
+    # Also verify scan() ignores any pre-existing/crafted trigger pointing inside managed paths.
+    valid_outside = project.workspace.parent / "valid.csv"
+    valid_outside.write_text("ID,Name\n1,Valid\n", encoding="utf-8")
+    seed = store.save(FileTrigger(version.version_id, source.source_id, str(valid_outside), stable_seconds=2))
+    with closing(sqlite3.connect(project.database_path)) as db, db:
+        db.execute("DELETE FROM file_triggers WHERE trigger_id=?", (seed.trigger_id,))
+        for target, is_folder in blocked_targets:
+            trig = FileTrigger(
+                version_id=version.version_id,
+                source_id=source.source_id,
+                path=target.relative_to(project.workspace).as_posix()
+                if target != project.workspace
+                else ".",
+                folder=is_folder,
+                pattern="*",
+                stable_seconds=2,
+                trigger_id=uuid4().hex,
+                options=source.options.to_dict(),
+                suffix=".csv",
+            )
+            db.execute(
+                "INSERT INTO file_triggers VALUES (?, ?)",
+                (trig.trigger_id, json.dumps(asdict(trig))),
+            )
+    now = datetime.now(UTC)
+    with execution_lease(project):
+        assert store.scan(now) is None
+        assert store.scan(now + timedelta(seconds=5)) is None
+        with closing(sqlite3.connect(project.database_path)) as db:
+            assert db.execute("SELECT count(*) FROM trigger_observations").fetchone()[0] == 0
+    assert not store.history()
+
+
+def test_symlink_rejection_triggers_revisions_and_lineage(setup, tmp_path):
+    from dataflow.storage.lineage import _legacy_join
+    from dataflow.storage.metadata import ProjectError
+    from dataflow.storage.source_revisions import RevisionStore
+
+    project, source, version = setup
+    real_csv = tmp_path / "real.csv"
+    real_csv.write_text("ID,Name\n1,Real\n", encoding="utf-8")
+    link_csv = tmp_path / "link.csv"
+    try:
+        link_csv.symlink_to(real_csv)
+    except OSError:
+        pytest.skip("Symlink creation unavailable in this environment.")
+
+    # TriggerStore.save rejects symlinked file.
+    with pytest.raises(ProjectError):
+        TriggerStore(project).save(
+            FileTrigger(version.version_id, source.source_id, str(link_csv), stable_seconds=2)
+        )
+
+    # RevisionStore rejects symlinked source path (swapped after registration) and symlinked revision target.
+    swap_csv = tmp_path / "swap.csv"
+    swap_csv.write_text("ID,Name\n1,Swap\n", encoding="utf-8")
+    swap_source = SourceStore(project).save(
+        swap_csv, ReadOptions(), fingerprint(swap_csv), ("ID", "Name")
+    )
+    swap_csv.unlink()
+    swap_csv.symlink_to(real_csv)
+    with pytest.raises(ProjectError):
+        RevisionStore(project).capture(swap_source.source_id)
+
+    revisions_dir = project.workspace / "revisions"
+    revisions_dir.mkdir(exist_ok=True)
+    real_source = SourceStore(project).save(
+        real_csv, ReadOptions(), fingerprint(real_csv), ("ID", "Name")
+    )
+    sym_rev = revisions_dir / f"{real_source.fingerprint}.csv"
+    sym_rev.symlink_to(real_csv)
+    with pytest.raises(ProjectError):
+        RevisionStore(project).capture(real_source.source_id)
+
+    # lineage._legacy_join rejects symlinked join file.
+    joins_dir = project.workspace / "joins"
+    joins_dir.mkdir(exist_ok=True)
+    sym_join = joins_dir / "join-sym.csv"
+    sym_join.symlink_to(real_csv)
+    assert (
+        _legacy_join(
+            project,
+            {
+                "path": "joins/join-sym.csv",
+                "fingerprint": fingerprint(real_csv),
+                "options": ReadOptions().to_dict(),
+                "columns": ("ID", "Name"),
+            },
+            1,
+        )
+        is None
+    )
+
+
+def test_execute_locked_permission_error_triggers_transient_retry(setup, tmp_path, monkeypatch):
+    from dataflow.engine import file_triggers, runner
+
+    assert not file_triggers.transient(None)
+    assert not file_triggers.transient("")
+
+    project, source, version = setup
+    incoming = tmp_path / "transient.csv"
+    incoming.write_text("ID,Name\n2, RetryReal \n", encoding="utf-8")
+    now = datetime.now(UTC)
+    TriggerStore(project).save(
+        FileTrigger(
+            version.version_id,
+            source.source_id,
+            str(incoming),
+            stable_seconds=2,
+            retries=1,
+            backoff_seconds=1,
+        )
+    )
+    assert execute_due(project, now) is None
+
+    original_run_source = runner.run_source
+    attempts = {"count": 0}
+
+    def transient_once(*args, **kwargs):
+        attempts["count"] += 1
+        if attempts["count"] == 1:
+            # Message intentionally omits text hints so retry depends on PermissionError type.
+            raise PermissionError("opaque OS file lock")
+        return original_run_source(*args, **kwargs)
+
+    monkeypatch.setattr(runner, "run_source", transient_once)
+    first = execute_due(project, now + timedelta(seconds=3))
+    assert first[0] == "retry"
+    second = execute_due(project, now + timedelta(seconds=5))
+    assert second[0] == "completed"
+    assert AnalyticsStore(project).clean(second[1]) == [("2", "RetryReal")]
+

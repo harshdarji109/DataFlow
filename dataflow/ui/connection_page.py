@@ -13,10 +13,12 @@ from PySide6.QtWidgets import (
 )
 
 from dataflow.storage.connections import (
+    SSL_MODES,
     Connection,
     ConnectionStore,
     inspect_columns,
     inspect_tables,
+    redact_secret,
 )
 from dataflow.storage.sources import SourceStore
 from dataflow.ui.data_widgets import DataPage, data_table, fill_table
@@ -38,6 +40,9 @@ class ConnectionPage(DataPage):
         self.user = QLineEdit()
         self.password = QLineEdit()
         self.password.setEchoMode(QLineEdit.EchoMode.Password)
+        self.sslmode = QComboBox()
+        self.sslmode.addItems(SSL_MODES)
+        self.sslmode.setCurrentText("prefer")
         self.content.addLayout(
             fields(
                 ("Saved connection", self.profiles),
@@ -53,7 +58,11 @@ class ConnectionPage(DataPage):
             )
         )
         self.content.addLayout(
-            fields(("User", self.user), ("Password (session only)", self.password))
+            fields(
+                ("User", self.user),
+                ("Password (session only)", self.password),
+                ("SSL mode", self.sslmode),
+            )
         )
         self.browse = make_button("Browse database file", "databaseBrowse", self._browse)
         self.save = make_button("Save profile", "databaseSave", self._save)
@@ -125,8 +134,27 @@ class ConnectionPage(DataPage):
             return
         self.generation += 1
         self.project = project
-        self.password.clear()
-        self.tables.clear()
+        for w in (self.profiles, self.kind, self.tables, self.refresh, self.source, self.mode):
+            w.blockSignals(True)
+        try:
+            self.name.clear()
+            self.kind.setCurrentText("SQLite")
+            self.database.clear()
+            self.host.setText("localhost")
+            self.port.setValue(5432)
+            self.user.clear()
+            self.password.clear()
+            self.sslmode.setCurrentText("prefer")
+            self.schema.setText("main")
+            self.destination.clear()
+            self.mode.setCurrentIndex(0)
+            self.tables.clear()
+            self.refresh.clear()
+            fill_table(self.table, (), ())
+            self.notice.clear()
+        finally:
+            for w in (self.profiles, self.kind, self.tables, self.refresh, self.source, self.mode):
+                w.blockSignals(False)
         self.refresh_sources()
 
     def _profile_index(self, profile):
@@ -171,6 +199,9 @@ class ConnectionPage(DataPage):
             self.host.setText(profile.host)
             self.port.setValue(profile.port)
             self.user.setText(profile.user)
+            self.sslmode.setCurrentText(
+                profile.sslmode if profile.sslmode in SSL_MODES else "prefer"
+            )
         self._refresh_options()
 
     def _profile(self):
@@ -183,6 +214,7 @@ class ConnectionPage(DataPage):
             self.port.value(),
             self.user.text().strip(),
             current.connection_id if current else "",
+            self.sslmode.currentText(),
         )
 
     def _browse(self):
@@ -209,8 +241,7 @@ class ConnectionPage(DataPage):
         try:
             return operation()
         except Exception as exc:  # noqa: BLE001 - redact credentials at the UI boundary
-            detail = str(exc).replace(password, "[redacted]") if password else str(exc)
-            raise ValueError(detail) from None
+            raise ValueError(redact_secret(exc, password)) from None
 
     def _test(self):
         profile, password = self._profile(), self.password.text()
@@ -384,8 +415,11 @@ class ConnectionPage(DataPage):
         ):
             return
         self.run_task(
-            lambda: ConnectionStore(project).publish(
-                profile, schema, table, source, password, append=append
+            lambda: self._protected(
+                lambda: ConnectionStore(project).publish(
+                    profile, schema, table, source, password, append=append
+                ),
+                password,
             ),
             lambda count: self.notice.setText(f"Committed {count} rows to {schema}.{table}."),
             "Publishing in a database transaction…",
@@ -426,7 +460,7 @@ class ConnectionPage(DataPage):
             self.mode,
         ):
             widget.setEnabled(enabled)
-        for widget in (self.host, self.port, self.user, self.password):
+        for widget in (self.host, self.port, self.user, self.password, self.sslmode):
             widget.setEnabled(enabled and postgres)
         self.browse.setEnabled(enabled and not postgres)
         target = bool(enabled and self.tables.currentData())

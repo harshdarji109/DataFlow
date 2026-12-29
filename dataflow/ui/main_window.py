@@ -94,6 +94,8 @@ class MainWindow(QMainWindow):
         self._buttons = {}
         self._pages = {}
         self._scroll_areas = {}
+        self._synced_projects = {}
+        self.active_project = None
         self._nav_group = QButtonGroup(self)
         self._nav_group.setExclusive(True)
         self.current_page = "overview"
@@ -122,6 +124,7 @@ class MainWindow(QMainWindow):
         self.activity_timer.setInterval(150)
         self.activity_timer.timeout.connect(self._refresh_activity)
         self.activity_timer.start()
+        self._synced_projects = {key: None for key in DATA_PAGES}
         self.set_active_project(self.store.active_project())
         self.navigate("overview")
 
@@ -262,6 +265,15 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.stack, 1)
         return workspace
 
+    def _sync_page_project(self, key):
+        page = self._pages[key]
+        current_id = self.active_project.project_id if self.active_project else None
+        changed = self._synced_projects.get(key) != current_id
+        if changed or page.project != self.active_project:
+            page.set_project(self.active_project)
+            self._synced_projects[key] = current_id
+        return changed
+
     def set_active_project(self, project):
         self.active_project = project
         name = project.name if project else "No project open"
@@ -273,8 +285,8 @@ class MainWindow(QMainWindow):
         self.project_label.setAccessibleName(f"Open Projects. Current project: {name}")
         self.project_label.setToolTip(f"Open Projects · {name}")
         self._pages["overview"].set_active_project(project)
-        for key in DATA_PAGES:
-            self._pages[key].set_project(project)
+        if self.current_page in DATA_PAGES:
+            self._sync_page_project(self.current_page)
 
     def navigate(self, key, run_id=None):
         """Select the registered page and synchronize navigation and breadcrumb."""
@@ -290,12 +302,19 @@ class MainWindow(QMainWindow):
         if key == "projects":
             self._pages["projects"].refresh()
         elif key == "overview":
-            self.set_active_project(self.store.active_project())
+            active_id = self.store.active_project_id()
+            current_id = self.active_project.project_id if self.active_project else None
+            if active_id != current_id:
+                self.set_active_project(self.store.active_project())
             self._refresh_overview()
         elif key in DATA_PAGES:
-            self.set_active_project(self.store.active_project())
+            active_id = self.store.active_project_id()
+            current_id = self.active_project.project_id if self.active_project else None
+            if active_id != current_id:
+                self.set_active_project(self.store.active_project())
+            synced_now = self._sync_page_project(key)
             page = self._pages[key]
-            if not page.busy:
+            if not page.busy and (not synced_now or key == "dashboard" or run_id is not None):
                 if key in ("dashboard", "reports", "history"):
                     page.refresh_sources(run_id)
                 else:
@@ -324,8 +343,12 @@ class MainWindow(QMainWindow):
                 "A data operation is running. Close after it finishes.", 5000
             )
             event.ignore()
-        else:
-            super().closeEvent(event)
+            return
+        self.activity_timer.stop()
+        schedules = self._pages.get("schedules")
+        if schedules is not None:
+            schedules.wait_probe()
+        super().closeEvent(event)
 
     def open_source_profile(self, source_id):
         self.navigate("profile")
@@ -386,7 +409,13 @@ class MainWindow(QMainWindow):
 
     def _schedule_changed(self, finished, notify=True, work_done=True):
         history = self._pages["history"]
-        if finished and work_done and not history.busy:
+        current_id = self.active_project.project_id if self.active_project else None
+        if (
+            finished
+            and work_done
+            and not history.busy
+            and (self.current_page == "history" or self._synced_projects.get("history") == current_id)
+        ):
             history.refresh_sources()
         if finished and work_done:
             self._refresh_overview()

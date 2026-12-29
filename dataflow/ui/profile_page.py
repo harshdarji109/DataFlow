@@ -254,10 +254,17 @@ class ProfilePage(DataPage):
         row.addWidget(make_button("Cancel", "cancelQualitySuggestions", dialog.reject))
         row.addWidget(add)
         layout.addLayout(row)
-        if dialog.exec() == QDialog.DialogCode.Accepted:
-            steps = [rule.step() for i, rule in enumerate(rules) if items.item(i).checkState() == Qt.CheckState.Checked]
-            if steps:
-                self.open_draft(source.source_id, steps)
+        try:
+            if dialog.exec() == QDialog.DialogCode.Accepted:
+                steps = [
+                    rule.step()
+                    for i, rule in enumerate(rules)
+                    if items.item(i).checkState() == Qt.CheckState.Checked
+                ]
+                if steps:
+                    self.open_draft(source.source_id, steps)
+        finally:
+            dialog.deleteLater()
 
     def _show_report(self, selected=0):
         report = self.report
@@ -290,7 +297,12 @@ class ProfilePage(DataPage):
         self.column_title.setText(f"{column.name} · issue examples" if column else "Column details")
         if column:
             setting = self.overrides.get(column.name, {})
-            self.kind.setCurrentText(setting.get("type", "Auto (suggested)"))
+            raw_type = setting.get("type", "")
+            matched_type = next(
+                (t for t in TYPES if t.casefold() == str(raw_type).casefold()),
+                "Auto (suggested)",
+            )
+            self.kind.setCurrentText(matched_type)
             self.date_format.setCurrentIndex(max(0, self.date_format.findData(setting.get("date_format", ""))))
             fill_table(self.examples, ("Data row", "Value", "Issue"), [(e.row, repr(e.value), e.reason) for e in column.examples])
         else:

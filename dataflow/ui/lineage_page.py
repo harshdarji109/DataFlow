@@ -1,6 +1,5 @@
 """Visual run lineage with source row tracing and field-change audit."""
 
-import json
 from pathlib import Path
 
 from PySide6.QtCore import QRectF, Qt
@@ -16,10 +15,18 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from dataflow.engine.lineage import trace_export, trace_run
-from dataflow.storage.analytics import AnalyticsStore, _table
+from dataflow.engine.lineage import find_run_rows, trace_export, trace_run
+from dataflow.storage.analytics import AnalyticsStore
 from dataflow.ui.data_widgets import DataPage, data_table, fill_table
 from dataflow.ui.pages import PAGES, card, fields, label, make_button
+from dataflow.ui.theme import (
+    LINEAGE_ARROW,
+    LINEAGE_BG,
+    LINEAGE_CARD_BORDER,
+    LINEAGE_CARD_FILL,
+    LINEAGE_HEADING,
+    LINEAGE_TEXT,
+)
 
 
 class LineageGraph(QGraphicsView):
@@ -28,7 +35,7 @@ class LineageGraph(QGraphicsView):
         self.setScene(QGraphicsScene(self))
         self.setMinimumHeight(280)
         self.setRenderHint(QPainter.RenderHint.Antialiasing)
-        self.setBackgroundBrush(QColor("#f5f7fa"))
+        self.setBackgroundBrush(QColor(LINEAGE_BG))
         self.setObjectName("lineageGraph")
 
     def resizeEvent(self, event):
@@ -69,18 +76,20 @@ class LineageGraph(QGraphicsView):
         for index, (title, detail) in enumerate(descriptions):
             x = 12 + index * (width + gap)
             scene.addRect(
-                QRectF(x, 12, width, height), QPen(QColor("#a5b3c2")), QBrush(QColor("#ffffff"))
+                QRectF(x, 12, width, height),
+                QPen(QColor(LINEAGE_CARD_BORDER)),
+                QBrush(QColor(LINEAGE_CARD_FILL)),
             )
             heading = scene.addText(title)
-            heading.setDefaultTextColor(QColor("#006c5e"))
+            heading.setDefaultTextColor(QColor(LINEAGE_HEADING))
             heading.setPos(x + 8, 22)
             heading.setTextWidth(width - 16)
             text = scene.addText(detail or "—")
-            text.setDefaultTextColor(QColor("#18283a"))
+            text.setDefaultTextColor(QColor(LINEAGE_TEXT))
             text.setTextWidth(width - 16)
             text.setPos(x + 8, 52)
             if index < len(descriptions) - 1:
-                pen = QPen(QColor("#007362"), 2)
+                pen = QPen(QColor(LINEAGE_ARROW), 2)
                 start, end, y = x + width, x + width + gap, 100
                 scene.addLine(start, y, end, y, pen)
                 scene.addLine(end - 7, y - 5, end, y, pen)
@@ -197,21 +206,6 @@ class LineagePage(DataPage):
             self.column.currentText(),
         )
 
-        def work():
-            store = AnalyticsStore(project)
-            run = store.get(run_id)
-            index = run.columns.index(column)
-            with store.connect() as db:
-                rows = db.execute(
-                    f"SELECT source_row FROM {_table(run_id)} WHERE CAST(c{index} AS VARCHAR)=? ORDER BY source_row",
-                    [value],
-                ).fetchall()
-            matches = {r[0] for r in rows}
-            matches.update(
-                r[0] for r in store.review(run_id) if str(json.loads(r[7]).get(column, "")) == value
-            )
-            return sorted(matches)
-
         def ready(matches):
             if matches:
                 self.row.setValue(matches[0])
@@ -221,7 +215,11 @@ class LineagePage(DataPage):
             else:
                 self.notice.setText("No matching source row found.")
 
-        self.run_task(work, ready, "Searching run…")
+        self.run_task(
+            lambda: find_run_rows(project, run_id, column, value),
+            ready,
+            "Searching run…",
+        )
 
     def _trace(self):
         project, run_id, row = self.project, self.run.currentData(), self.row.value()

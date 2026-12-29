@@ -4,8 +4,10 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
-from dataflow.storage.metadata import ProjectError, _connect
+from dataflow.storage.db_utils import sqlite_table_exists
+from dataflow.storage.metadata import ProjectError, _connect, ensure_project_migrations
 from dataflow.storage.pipelines import PipelineStore
+from dataflow.storage.recovery import execution_lease
 from dataflow.storage.sources import SourceStore
 
 
@@ -41,13 +43,10 @@ class ScheduleStore:
             schedule_id TEXT NOT NULL REFERENCES {self.table}(schedule_id), due_at TEXT NOT NULL,
             started_at TEXT NOT NULL, status TEXT NOT NULL, run_id TEXT, detail TEXT,
             UNIQUE(schedule_id,due_at))""")
+        ensure_project_migrations(db)
 
     def _exists(self, db):
-        return bool(
-            db.execute(
-                f"SELECT 1 FROM sqlite_master WHERE type='table' AND name='{self.table}'"
-            ).fetchone()
-        )
+        return sqlite_table_exists(db, self.table)
 
     def list(self):
         with _connect(self.project.database_path, mode="ro") as db:
@@ -91,7 +90,7 @@ class ScheduleStore:
     def report_format(self, occurrence):
         with _connect(self.project.database_path, mode="ro") as db:
             self.sources._verify(db)
-            if not db.execute("SELECT 1 FROM sqlite_master WHERE name='scheduled_report_options'").fetchone():
+            if not sqlite_table_exists(db, "scheduled_report_options"):
                 return ""
             row = db.execute(f"SELECT r.format FROM scheduled_report_options r JOIN {self.occurrences} o USING(schedule_id) WHERE o.occurrence_id=?", (occurrence,)).fetchone()
             return row[0] if row else ""
@@ -155,7 +154,7 @@ class ScheduleStore:
 
     def finish(self, occurrence, status, run_id=None, detail=None):
         with _connect(self.project.database_path) as db:
-            self.sources._verify(db)
+            self.sources._verify(db, write=True)
             db.execute(
                 f"UPDATE {self.occurrences} SET status=?,run_id=COALESCE(?,run_id),detail=? WHERE occurrence_id=? AND status='running'",
                 (status, run_id, detail, occurrence),
@@ -163,10 +162,21 @@ class ScheduleStore:
 
     def link_run(self, occurrence, run_id):
         with _connect(self.project.database_path) as db:
-            self.sources._verify(db)
+            self.sources._verify(db, write=True)
             db.execute(
                 f"UPDATE {self.occurrences} SET run_id=? WHERE occurrence_id=? AND status='running'",
                 (run_id, occurrence),
+            )
+
+    def update_report_detail(self, occurrence_id, detail):
+        with execution_lease(self.project), _connect(self.project.database_path) as db:
+            self.sources._verify(db, write=True)
+            if not self._exists(db):
+                return
+            db.execute("BEGIN IMMEDIATE")
+            db.execute(
+                f"UPDATE {self.occurrences} SET detail=? WHERE occurrence_id=?",
+                (detail, occurrence_id),
             )
 
     def recover_interrupted(self, runs):
@@ -180,7 +190,11 @@ class ScheduleStore:
             for occurrence, run_id in rows:
                 run = runs.get(run_id)
                 if self.workflow:
-                    status = run["status"] if run else "failed"
+                    status = (
+                        run["status"]
+                        if run and run["status"] in ("completed", "failed", "cancelled")
+                        else "failed"
+                    )
                     detail = (
                         run["error"]
                         if run

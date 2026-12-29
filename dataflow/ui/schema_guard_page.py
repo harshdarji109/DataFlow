@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 )
 
 from dataflow.engine.schema_guard import inspect_schema, save_candidate, save_mapped_version
+from dataflow.shared import parse_key_value_lines
 from dataflow.storage.sources import SourceStore
 from dataflow.ui.data_widgets import DataPage, data_table, fill_table
 from dataflow.ui.pages import PAGES, card, fields, label, make_button
@@ -62,7 +63,7 @@ class SchemaGuardPage(DataPage):
         layout.addWidget(self.changes)
         layout.addWidget(
             label(
-                "Possible renames are suggestions. Confirm each new=old mapping before saving a revised pipeline.",
+                "Possible renames are suggestions. Confirm each unique new=old mapping (nonblank names, one per line) before saving a revised pipeline.",
                 "cardText",
                 True,
             )
@@ -220,15 +221,10 @@ class SchemaGuardPage(DataPage):
         self.run_task(lambda: save_candidate(project, report), ready, "Saving candidate revision…")
 
     def _save_version(self):
-        mapping = {}
         try:
-            for line in self.mapping.toPlainText().splitlines():
-                if not line.strip():
-                    continue
-                new, sep, old = line.partition("=")
-                if not sep or not new.strip() or not old.strip() or new.strip() in mapping:
-                    raise ValueError("Use unique new=old mappings, one per line.")
-                mapping[new.strip()] = old.strip()
+            mapping = parse_key_value_lines(
+                self.mapping.toPlainText(), direction_label="new=old"
+            )
         except ValueError as exc:
             self.notice.setText(str(exc))
             return

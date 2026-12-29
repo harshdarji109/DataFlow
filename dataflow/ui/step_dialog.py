@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 from dataflow.engine.dataset import Dataset
 from dataflow.engine.pipeline import Step, validate_pipeline
 from dataflow.engine.profiling import DATE_FORMATS, TYPES
+from dataflow.shared import parse_key_value_lines
 from dataflow.ui.pages import label
 
 # Field: key, label, input type, choices/default. Rule settings are compiled, never evaluated as code.
@@ -88,13 +89,13 @@ SPECS = {
         [
             ("columns", "Selected columns", "multi", None),
             ("operation", "Operation", "choice", ("trim", "lower", "upper", "title", "map")),
-            ("mapping", "Spelling map (old=new per line)", "map", ""),
+            ("mapping", "Spelling map (old=new per line, nonblank names)", "map", ""),
         ],
     ),
     "Rename columns": (
         "transformation",
         {"mode": "rename"},
-        [("mapping", "Rename map (old=new per line)", "map", "")],
+        [("mapping", "Rename map (old=new per line, nonblank names)", "map", "")],
     ),
     "Filter rows": (
         "transformation",
@@ -251,17 +252,12 @@ class StepDialog(QDialog):
                     value = [item.text() for item in widget.selectedItems()]
                 elif kind == "bool":
                     value = widget.isChecked()
-                elif kind in ("map", "lines"):
-                    lines = [v for v in widget.toPlainText().splitlines() if v.strip()]
-                    if kind == "map":
-                        value = {}
-                        for line in lines:
-                            old, sep, new = line.partition("=")
-                            if not sep or old.strip() in value:
-                                raise ValueError("Use unique old=new mapping lines.")
-                            value[old.strip()] = new.strip()
-                    else:
-                        value = lines
+                elif kind == "map":
+                    value = parse_key_value_lines(
+                        widget.toPlainText(), direction_label="old=new"
+                    )
+                elif kind == "lines":
+                    value = [v for v in widget.toPlainText().splitlines() if v.strip()]
                 else:
                     value = widget.text()
                     if kind == "optional" and not value.strip():

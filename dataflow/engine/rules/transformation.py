@@ -1,7 +1,7 @@
 """Phase 11: explicit text, schema, filter, cast and arithmetic transformations."""
 
 from dataclasses import replace
-from datetime import datetime
+from datetime import date, datetime
 from decimal import DecimalException, Inexact, localcontext
 
 from dataflow.engine.profiling import DATE_FORMATS, TYPES, _date_matches, valid_type
@@ -85,7 +85,7 @@ def _filter(dataset, params, step_id):
         if op == "equals":
             return not missing(value) and str(value) == str(reference)
         if op == "not_equals":
-            return not missing(value) and str(value) != str(reference)
+            return ("" if value is None else str(value)) != str(reference)
         if op == "contains":
             return not missing(value) and str(reference) in str(value)
         val = number(value)
@@ -170,8 +170,17 @@ def _cast(dataset, params, step_id):
                 converted = int(number(value))
             elif kind == "Decimal":
                 converted = number(value)
-            elif kind == "Date" and valid_type(str(value), kind, fmt):
-                converted = datetime.strptime(str(value).strip(), fmt).date() if fmt else next(iter(_date_matches(str(value).strip())))
+            elif kind == "Date":
+                if isinstance(value, date) and not isinstance(value, datetime):
+                    converted = value
+                elif valid_type(str(value), kind, fmt):
+                    converted = (
+                        datetime.strptime(str(value).strip(), fmt).date()
+                        if fmt
+                        else next(iter(_date_matches(str(value).strip())))
+                    )
+                else:
+                    raise RuleError(f"Cannot convert to {kind.lower()}.")
             else:
                 raise RuleError(f"Cannot convert to {kind.lower()}.")
         except (RuleError, ValueError) as exc:
